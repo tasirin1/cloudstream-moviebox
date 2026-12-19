@@ -19,6 +19,7 @@ buildscript {
             content {
                 includeGroup("com.github.recloudstream.gradle")
                 includeGroup("com.github.Blatzar")
+                includeGroup("com.github.vidstige")
             }
         }
     }
@@ -41,6 +42,7 @@ allprojects {
             content {
                 includeGroup("com.github.recloudstream.gradle")
                 includeGroup("com.github.Blatzar")
+                includeGroup("com.github.vidstige")
             }
         }
     }
