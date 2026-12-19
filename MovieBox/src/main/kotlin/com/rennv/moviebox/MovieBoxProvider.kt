@@ -1189,7 +1189,7 @@ class MovieBoxProvider : MainAPI() {
             return false
         }
         fun usableDetailPath(o: JSONObject?): Boolean {
-            val seg = o?.optString("detailUrl")
+            val seg = o?.optString("detailUrl").orEmpty()
                 .substringBefore("?").substringBefore("#").trimEnd('/').substringAfterLast("/")
             return seg.isNotBlank() && seg.length <= 500
         }
@@ -1242,7 +1242,7 @@ class MovieBoxProvider : MainAPI() {
                 }
             }
         }
-        val detailPath = detail?.optString("detailUrl")
+        val detailPath = detail?.optString("detailUrl").orEmpty()
             .substringBefore("?").substringBefore("#").trimEnd('/').substringAfterLast("/")
             .takeIf { it.length <= 500 } ?: ""
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
