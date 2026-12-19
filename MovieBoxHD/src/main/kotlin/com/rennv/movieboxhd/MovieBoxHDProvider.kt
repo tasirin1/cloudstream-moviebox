@@ -291,6 +291,15 @@ class MovieBoxHDProvider : MainAPI() {
         return root.optJSONObject("data")
     }
 
+    /** Optional/fallback paths: failure means "no data", never fatal. */
+    private suspend fun dataOfOrNull(pathWithQuery: String): JSONObject? = try {
+        dataOf(pathWithQuery)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
     // Series streams live on the web H5 API, not on the signed mobile API.
     private suspend fun webPlay(sid: String, se: Int, ep: Int, detailPath: String): JSONObject? {
         if (detailPath.isBlank()) return null
@@ -308,7 +317,7 @@ class MovieBoxHDProvider : MainAPI() {
                 "x-no-high-risk-restrict" to "0",
                 "x-source" to "",
             ))
-        } catch (_: Exception) { return null }
+        } catch (e: CancellationException) { throw e } catch (_: Exception) { return null }
         if (response.code != 200) return null
         return try { JSONObject(response.body?.string().orEmpty()).optJSONObject("data") }
         catch (_: Exception) { null }
@@ -383,6 +392,8 @@ class MovieBoxHDProvider : MainAPI() {
                 this.year = ryear
             }
         } ?: emptyList()
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Exception) {
         emptyList()
     }
@@ -481,7 +492,7 @@ class MovieBoxHDProvider : MainAPI() {
         val epTitles = mutableMapOf<String, String>()
         var page = 1
         while (page <= 10) {
-            val res = dataOf("/wefeed-mobile-bff/subject-api/resource?subjectId=$id&se=1&ep=1&page=$page") ?: break
+            val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=$id&se=1&ep=1&page=$page") ?: break
             res.optJSONArray("list")?.objects()?.forEach { item ->
                 val se = item.optInt("se", 0)
                 val ep = item.optInt("ep", 0)
@@ -501,7 +512,7 @@ class MovieBoxHDProvider : MainAPI() {
         val seen = mutableSetOf<String>()
         var seasonCount = 0
         for (sid in subjectIds) {
-            val seasons = dataOf("/wefeed-mobile-bff/subject-api/season-info?subjectId=$sid")
+            val seasons = dataOfOrNull("/wefeed-mobile-bff/subject-api/season-info?subjectId=$sid")
                 ?.optJSONArray("seasons")?.objects() ?: continue
             seasonCount = maxOf(seasonCount, seasons.size)
             for (season in seasons) {
@@ -519,7 +530,7 @@ class MovieBoxHDProvider : MainAPI() {
             }
         }
         if (episodes.isEmpty()) {
-            val res = dataOf("/wefeed-mobile-bff/subject-api/resource?subjectId=$id&se=1&ep=1")
+            val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=$id&se=1&ep=1")
             val list = res?.optJSONArray("list")?.objects() ?: emptyList()
             for (item in list) {
                 val rawEp = item.optInt("episode", item.optInt("ep", 0))
@@ -579,7 +590,7 @@ class MovieBoxHDProvider : MainAPI() {
         fun dubTag(sid: String) = dubLabels[sid]?.let { " ($it)" } ?: ""
 
         suspend fun collectFromPlayInfo(sid: String, se: Int, ep: Int) {
-            val play = dataOf("/wefeed-mobile-bff/subject-api/play-info?subjectId=$sid&se=$se&ep=$ep") ?: return
+            val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=$sid&se=$se&ep=$ep") ?: return
             val streams = play.optJSONArray("streams")?.objects()
                 ?: play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()
             streams.forEach { stream ->
@@ -590,11 +601,11 @@ class MovieBoxHDProvider : MainAPI() {
                 found = true
                 val streamId = stream.optString("id")
                 if (streamId.isNotBlank()) {
-                    (dataOf("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=$sid&streamId=$streamId")
+                    (dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=$sid&streamId=$streamId")
                         ?.optJSONArray("extCaptions")?.objects()
-                        ?: dataOf("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=$sid&resourceId=$streamId")
+                        ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=$sid&resourceId=$streamId")
                             ?.optJSONArray("extCaptions")?.objects()
-                        ?: dataOf("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=$sid&resourceId=$streamId&episode=$ep")
+                        ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=$sid&resourceId=$streamId&episode=$ep")
                             ?.optJSONArray("extCaptions")?.objects()
                         ?: emptyList()).forEach { captionCallback(it, subtitleCallback) }
                 }
@@ -602,8 +613,8 @@ class MovieBoxHDProvider : MainAPI() {
         }
 
         // 1. Movies (and some series) expose ready-made files here.
-        val detail = dataOf("/wefeed-mobile-bff/subject-api/get?subjectId=$id")
-            ?: dataOf("/wefeed-mobile-bff/subject-api/get?subjectId=$id&detail=1")
+        val detail = dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=$id")
+            ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=$id&detail=1")
         val detailPath = detail?.optString("detailUrl").orEmpty().substringAfterLast("/")
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()?.forEach { stream ->
@@ -647,7 +658,7 @@ class MovieBoxHDProvider : MainAPI() {
             }
         }
         for (sid in resourceSids) {
-            val list = dataOf("/wefeed-mobile-bff/subject-api/resource?subjectId=$sid&se=$season&ep=$episode")
+            val list = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=$sid&se=$season&ep=$episode")
                 ?.optJSONArray("list")?.objects() ?: emptyList()
             val wanted = listOf(season * 10000 + episode, season * 100 + episode)
             val chosen = list.filter { it.optInt("episode", 0) in wanted }.ifEmpty { list }
