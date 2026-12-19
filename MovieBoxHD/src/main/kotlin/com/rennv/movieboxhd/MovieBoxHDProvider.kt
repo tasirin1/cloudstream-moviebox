@@ -420,7 +420,8 @@ class MovieBoxHDProvider : MainAPI() {
         val usableKeys = listOf("subjectList", "subjects", "items", "results", "title", "name", "streams", "resourceDetectors", "dubs", "detailUrl", "movieItems", "extCaptions", "data", "list", "pager", "seasons")
         val picked = root.optJSONObject("data")?.takeIf { d -> usableKeys.any { d.has(it) && d.optString(it).isNotBlank() && d.optString(it) !in listOf("{}", "[]", "0", "[\"\"]", "[{}]", "[{\"subjectId\":\"\"}]") } }
             ?: root.optJSONObject("subject") ?: root.optJSONObject("data")
-        root.optJSONObject("subject")?.let { subj ->
+        val sibling = if (picked === root.optJSONObject("subject")) root.optJSONObject("data") else root.optJSONObject("subject")
+        sibling?.let { subj ->
             if (picked != null && subj !== picked) {
                 val ks = subj.keys()
                 while (ks.hasNext()) { val k = ks.next()
@@ -489,7 +490,7 @@ class MovieBoxHDProvider : MainAPI() {
                 if (esc) esc = false else if (ch == '\\') esc = true else if (ch == quote) inStr = false
             } else when (ch) {
                 '"' -> { inStr = true; quote = ch }
-                '\'' -> { var j = i - 2; while (j >= 0 && text[j] in " \t") j--; if (j >= 0 && text[j] in ":,[{") { inStr = true; quote = ch } }
+                '\'' -> { var j = i - 2; while (j >= 0 && text[j] in " \t\n\r") j--; if (j >= 0 && text[j] in ":,[{") { inStr = true; quote = ch } }
                 '{', '[' -> if (++depth > 100) return false
                 '}', ']' -> depth--
             }
@@ -503,10 +504,10 @@ class MovieBoxHDProvider : MainAPI() {
     private fun subjectsWithRaw(node: JSONObject?): Pair<List<JSONObject>, Int> {
         node ?: return emptyList<JSONObject>() to 0
         val out = mutableListOf<JSONObject>()
-        var maxField = 0
+        var maxField = 0; var fieldTotal = 0
         fun addAll(arr: JSONArray?) {
             if (arr == null || out.size >= 5000) return
-            maxField = maxOf(maxField, arr.length())
+            maxField = maxOf(maxField, arr.length()); fieldTotal += arr.length()
             for (o in arr.objects()) {
                 if (out.size >= 5000) break
                 out += o
@@ -530,7 +531,7 @@ class MovieBoxHDProvider : MainAPI() {
                 while (keys.hasNext()) {
                     val key = keys.next()
                     if (!prev.has(key) || prev.isNull(key) ||
-                        ((prev.optString(key).isBlank() || prev.optString(key) in listOf("{}", "[]", "0", "0000") ||
+                        ((prev.optString(key).isBlank() || prev.optString(key).trim() in listOf("{}", "[]", "0", "0000", "null") ||
                             (key == "cover" && !validHttpUrl(prev.optString(key)) && !validHttpUrl(prev.optJSONObject(key)?.optString("url") ?: "")) ||
                             prev.optJSONObject(key)?.let { obj ->
                                 obj.optString("url").isBlank() &&
@@ -545,7 +546,7 @@ class MovieBoxHDProvider : MainAPI() {
                 }
             }
         }
-        return ordered to maxOf(ordered.size, maxField)
+        return ordered to maxOf(ordered.size, maxField, minOf(fieldTotal, 20))
     }
 
     private fun JSONArray.objects(limit: Int = 10000): List<JSONObject> =
@@ -730,6 +731,11 @@ class MovieBoxHDProvider : MainAPI() {
                     ActorData(Actor(n, staff.optString("avatarUrl").takeIf { validHttpUrl(it) }), roleString = staff.optString("character").take(200))
                 }
             }?.take(100) ?: emptyList()
+        dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")?.let { alt ->
+            val ks = alt.keys()
+            while (ks.hasNext()) { val k = ks.next()
+                if (!data.has(k) || data.optString(k).isBlank() || data.optString(k).trim() in listOf("{}", "[]", "0", "null", "{\"url\":\"\"}", "[{}]") || (k == "cover" && !validHttpUrl(data.optString(k)) && !validHttpUrl(data.optJSONObject(k)?.optString("url") ?: ""))) data.put(k, alt.opt(k)) }
+        }
         val recommendations = fetchRecommendations(id)
 
         if (!isSeries) {
@@ -1195,7 +1201,7 @@ class MovieBoxHDProvider : MainAPI() {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
             val streams = ((play.optJSONArray("streams")?.objects() ?: emptyList()) +
                 (play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()))
-                .filter { isPlayableUrl(it.optString("url")) }.take(2000).groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
+                .filter { isPlayableUrl(it.optString("url")) }.distinctBy { it.optString("url") + it.optString("signCookie") }.take(2000).groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
                 .values.map { group ->
                     val best = group.maxBy { st ->
                         qualityOf(st.optString("resolutions"))
@@ -1348,7 +1354,7 @@ class MovieBoxHDProvider : MainAPI() {
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             var webCount = 0
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()
-                ?.filter { isPlayableUrl(it.optString("url")) }?.take(2000)?.groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
+                ?.filter { isPlayableUrl(it.optString("url")) }?.distinctBy { it.optString("url") + it.optString("signCookie") }?.take(2000)?.groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
                 ?.values?.map { g -> g.maxBy { st -> qualityOf(st.optString("resolutions")) } }
                 ?.forEach { stream ->
                 if (webCount >= 30) return@forEach
