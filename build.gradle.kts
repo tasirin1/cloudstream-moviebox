@@ -116,7 +116,7 @@ subprojects {
         // OkHttp types are used directly in the providers; declare the
         // version NiceHttp 0.4.16 itself brings instead of relying on
         // its transitive scope. (jsoup/annotation were unused: removed.)
-        implementation("com.squareup.okhttp3:okhttp:5.3.2")
+        implementation("com.squareup.okhttp3:okhttp:5.5.1")
         implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     }
 }
