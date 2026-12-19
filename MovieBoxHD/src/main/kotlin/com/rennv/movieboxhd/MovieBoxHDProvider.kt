@@ -745,6 +745,9 @@ class MovieBoxHDProvider : MainAPI() {
         val episode = (parts.getOrNull(2)?.toIntOrNull() ?: 0).coerceIn(0, 10000)
         var found = false
         val seenLinks = mutableSetOf<String>()
+        // Signed (Cookie) variants dedup separately: the same URL first
+        // seen plain must not block the signed copy that actually plays.
+        val seenSignedLinks = mutableSetOf<String>()
         val seenSubs = mutableSetOf<String>()
         // sid -> dub language name, so stream links say which audio they carry.
         val dubLabels = mutableMapOf<String, String>()
@@ -756,21 +759,26 @@ class MovieBoxHDProvider : MainAPI() {
                 ?.takeIf { list -> list.any { isPlayableUrl(it.optString("url")) } }
                 ?: play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()
             streams.forEach { stream ->
-                val link = stream.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
-                val quality = stream.optString("resolutions")
-                    .split(",").mapNotNull { it.trim().toIntOrNull() }.maxOrNull() ?: 0
-                if (seenLinks.add(link)) {
-                    callback(newSignedStream(link, quality, stream.optString("signCookie"), dubTag(sid)))
-                    found = true
+                val link = stream.optString("url").takeIf { isPlayableUrl(it) }
+                if (link != null) {
+                    val quality = stream.optString("resolutions")
+                        .split(",").mapNotNull { it.trim().toIntOrNull() }.maxOrNull() ?: 0
+                    val cookie = stream.optString("signCookie")
+                    val fresh = if (cookie.isNotBlank()) seenSignedLinks.add(link)
+                        else seenLinks.add(link)
+                    if (fresh) {
+                        callback(newSignedStream(link, quality, cookie, dubTag(sid)))
+                        found = true
+                    }
                 }
                 val streamId = stream.optString("id")
                 if (streamId.isNotBlank()) {
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
                     (dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=${Uri.encode(sid)}&streamId=${Uri.encode(streamId)}")
-                        ?.optJSONArray("extCaptions")?.objects()?.takeIf { list -> list.any { it.optString("url").startsWith("http") } }
+                        ?.optJSONArray("extCaptions")?.objects()?.takeIf { list -> list.any { val u = it.optString("url"); u.startsWith("http://") || u.startsWith("https://") } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}")
-                            ?.optJSONArray("extCaptions")?.objects()?.takeIf { list -> list.any { it.optString("url").startsWith("http") } }
+                            ?.optJSONArray("extCaptions")?.objects()?.takeIf { list -> list.any { val u = it.optString("url"); u.startsWith("http://") || u.startsWith("https://") } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
                             ?.optJSONArray("extCaptions")?.objects()
                         ?: emptyList()).forEach { captionCallback(it, subtitleCallback, seenSubs) }
@@ -781,7 +789,8 @@ class MovieBoxHDProvider : MainAPI() {
         // 1. Movies (and some series) expose ready-made files here.
         var detail = dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
         if (detail == null || detail.optString("detailUrl").isBlank() ||
-            (detail.optJSONArray("resourceDetectors")?.length() ?: 0) == 0) {
+            (detail.optJSONArray("resourceDetectors")?.length() ?: 0) == 0 ||
+            (detail.optJSONArray("dubs")?.length() ?: 0) == 0) {
             // Merge, don't replace: keep whichever fields the first
             // response already had (detectors or detailUrl).
             dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")
@@ -870,13 +879,15 @@ class MovieBoxHDProvider : MainAPI() {
                     (e == 0 || e in wanted) && (itemSe == 0 || itemSe == season)
                 }
             chosen.forEach { item ->
+                // Captions count even when this item's link is a
+                // placeholder; a playable link may come from elsewhere.
+                item.optJSONArray("extCaptions")?.objects()?.forEach { captionCallback(it, subtitleCallback, seenSubs) }
                 val link = item.optString("resourceLink").takeIf { isPlayableUrl(it) }
                     ?: item.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
                 if (seenLinks.add(link)) {
                     callback(newVideoLink(link, item.optInt("resolution", 0), dub = dubTag(sid)))
                     found = true
                 }
-                item.optJSONArray("extCaptions")?.objects()?.forEach { captionCallback(it, subtitleCallback, seenSubs) }
             }
         }
 
