@@ -597,8 +597,19 @@ class MovieBoxHDProvider : MainAPI() {
             for (item in list) {
                 val rawEp = item.optInt("episode", item.optInt("ep", 0))
                 if (rawEp <= 0) continue
-                val se = if (rawEp >= 10000) rawEp / 10000 else if (rawEp >= 100) rawEp / 100 else 1
-                val ep = if (rawEp >= 10000) rawEp % 10000 else if (rawEp >= 100) rawEp % 100 else rawEp
+                val itemSe = item.optInt("se", 0)
+                // Encoded forms: se*10000+ep / se*100+ep. A plain
+                // multiple of 100 (episode 100) must not decode to ep 0,
+                // which loadLinks would treat as a movie.
+                val se: Int
+                val ep: Int
+                when {
+                    itemSe > 0 -> { se = itemSe; ep = if (rawEp >= 100 && rawEp / 100 == itemSe) rawEp % 100 else rawEp }
+                    rawEp >= 10000 && rawEp % 10000 != 0 -> { se = rawEp / 10000; ep = rawEp % 10000 }
+                    rawEp >= 100 && rawEp % 100 != 0 -> { se = rawEp / 100; ep = rawEp % 100 }
+                    else -> { se = 1; ep = rawEp }
+                }
+                if (ep <= 0) continue
                 val key = "$id|$se|$ep"
                 if (!seen.add(key)) continue
                 episodes += newEpisode(key, { this.season = se; this.episode = ep; this.name = epName(id, se, ep) }, false)
@@ -662,7 +673,7 @@ class MovieBoxHDProvider : MainAPI() {
 
         suspend fun collectFromPlayInfo(sid: String, se: Int, ep: Int) {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
-            val streams = play.optJSONArray("streams")?.objects()
+            val streams = play.optJSONArray("streams")?.objects()?.takeIf { it.isNotEmpty() }
                 ?: play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()
             streams.forEach { stream ->
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
@@ -674,10 +685,12 @@ class MovieBoxHDProvider : MainAPI() {
                 }
                 val streamId = stream.optString("id")
                 if (streamId.isNotBlank()) {
+                    // takeIf isNotEmpty: an empty array is "no captions
+                    // here", not a reason to skip the fallback endpoints.
                     (dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=${Uri.encode(sid)}&streamId=${Uri.encode(streamId)}")
-                        ?.optJSONArray("extCaptions")?.objects()
+                        ?.optJSONArray("extCaptions")?.objects()?.takeIf { it.isNotEmpty() }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}")
-                            ?.optJSONArray("extCaptions")?.objects()
+                            ?.optJSONArray("extCaptions")?.objects()?.takeIf { it.isNotEmpty() }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
                             ?.optJSONArray("extCaptions")?.objects()
                         ?: emptyList()).forEach { captionCallback(it, subtitleCallback, seenSubs) }
@@ -686,8 +699,12 @@ class MovieBoxHDProvider : MainAPI() {
         }
 
         // 1. Movies (and some series) expose ready-made files here.
-        val detail = dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
-            ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")
+        var detail = dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
+        if (detail == null || (detail.optString("detailUrl").isBlank() &&
+                (detail.optJSONArray("resourceDetectors")?.length() ?: 0) == 0)) {
+            dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")
+                ?.let { detail = it }
+        }
         val detailPath = detail?.optString("detailUrl").orEmpty().trimEnd('/').substringAfterLast("/").substringBefore("?")
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()?.forEach { stream ->
@@ -748,7 +765,11 @@ class MovieBoxHDProvider : MainAPI() {
             // Unknown episode (0) is acceptable; a different episode is not.
             // Never fall back to the whole list: that plays the wrong episode.
             val chosen = if (episode == 0) list
-                else list.filter { val e = it.optInt("episode", 0); e == 0 || e in wanted }
+                else list.filter {
+                    val e = it.optInt("episode", 0)
+                    val itemSe = it.optInt("se", 0)
+                    (e == 0 || e in wanted) && (itemSe == 0 || itemSe == season)
+                }
             chosen.forEach { item ->
                 val link = item.optString("resourceLink").takeIf { isPlayableUrl(it) }
                     ?: item.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
