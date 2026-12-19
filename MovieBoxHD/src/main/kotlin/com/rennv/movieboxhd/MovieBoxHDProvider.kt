@@ -871,7 +871,7 @@ class MovieBoxHDProvider : MainAPI() {
         subtitleCallback(newSubtitleFile(lang, url))
     }
 
-    private fun linkTypeOf(url: String, infer: Boolean = false): ExtractorLinkType {
+    private fun linkTypeOf(url: String, infer: Boolean = false): ExtractorLinkType? {
         // Path only, case-insensitive: query strings must not fake a type.
         val path = url.substringBefore("?").substringBefore("#").lowercase(Locale.ROOT)
         return when {
