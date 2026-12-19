@@ -700,6 +700,7 @@ class MovieBoxHDProvider : MainAPI() {
         val raw = url.substringBefore("|").trim()
         val id = if (raw.contains("://") || raw.contains("/"))
             Regex("""\d{10,}""").find(raw)?.value ?: raw else raw
+        if (id.isBlank()) throw IllegalArgumentException("MovieBoxHD: id kosong")
         val root = request("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
         val data = root.optJSONObject("data")?.takeIf { (it.optString("title").isNotBlank() && !it.optString("title").trim().let { v -> v.equals("null", true) || v.equals("undefined", true) }) || (it.optString("name").isNotBlank() && !it.optString("name").trim().let { v -> v.equals("null", true) || v.equals("undefined", true) }) }
             ?: root.optJSONObject("subject") ?: root.optJSONObject("data") ?: JSONObject()
