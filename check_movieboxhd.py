@@ -7,7 +7,9 @@ Mirrors the provider: random device identity, host fallback, one identity
 rotation on soft-ban (401/406/441). Failures raise SystemExit with the
 actual host/status, never a bare assert (asserts vanish under python3 -O).
 """
-import base64, hashlib, hmac, json, sys, time, urllib.error, urllib.parse, urllib.request, uuid
+import argparse, base64, hashlib, hmac, json, sys, time, urllib.error, urllib.parse, urllib.request, uuid
+
+DEADLINE = time.time() + 600  # whole run, not per request
 
 KEY = base64.b64decode(base64.b64decode("NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="))
 MODEL = "22101316G"
@@ -51,14 +53,33 @@ def absorb(x_user):
         token = json.loads(x_user).get("token")
     except Exception:
         return
-    if token:
-        bearer = token
+    if isinstance(token, str) and token.strip():
+        bearer = token.strip()
+
+def opt_int(v, default=0):
+    # Mirror JSONObject.optInt: tolerate numeric strings, reject junk.
+    try:
+        return int(float(v)) if isinstance(v, str) else int(v)
+    except (TypeError, ValueError):
+        return default
+
+def opt_bool(v):
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str):
+        return v.strip().lower() == "true"
+    return bool(v)
+
+def dicts(v):
+    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
 
 def request(path_q, method="GET", body=None, bootstrap=False):
     errors = []
     for round_ in range(2):
         ban = False
         for host in HOSTS:
+            if time.time() > DEADLINE:
+                raise SystemExit(f"FAIL: deadline exceeded for {path_q}: {'; '.join(errors)}")
             url = host + path_q
             ts = int(time.time() * 1000)
             ctype = "application/json; charset=utf-8" if body is not None else "application/json"
@@ -80,6 +101,10 @@ def request(path_q, method="GET", body=None, bootstrap=False):
             except urllib.error.HTTPError as e:
                 absorb(e.headers.get("x-user") if e.headers else None)
                 errors.append(f"{host} HTTP {e.code}")
+                if e.code == 429:
+                    wait = min(opt_int(e.headers.get("Retry-After") if e.headers else 0), 30)
+                    if wait > 0:
+                        time.sleep(wait)
                 if e.code in (401, 406, 441):
                     ban = True
                     break
@@ -109,10 +134,9 @@ def subjects_of(node):
     if not isinstance(node, dict):
         return out
     for key in ("subjectList", "subjects", "items"):
-        out += [x for x in node.get(key) or [] if isinstance(x, dict)]
-    for r in node.get("results") or []:
-        if isinstance(r, dict):
-            out += [x for x in r.get("subjects") or [] if isinstance(x, dict)]
+        out += dicts(node.get(key))
+    for r in dicts(node.get("results")):
+        out += dicts(r.get("subjects"))
     seen, dedup = set(), []
     for x in out:
         k = x.get("subjectId") or x.get("title")
@@ -131,11 +155,18 @@ def main():
         d = data_of(request("/wefeed-mobile-bff/subject-api/search/v2", "POST",
             json.dumps({"keyword": kw, "page": 1, "perPage": 10}, separators=(",", ":"))))
         for s in subjects_of(d):
-            if s.get("subjectType") not in (2, 7) or not s.get("subjectId"):
+            if opt_int(s.get("subjectType"), 1) not in (2, 7) or not s.get("subjectId"):
                 continue
-            cand = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={s['subjectId']}"))
-            cand_dubs = cand.get("dubs") or []
-            if any(x.get("lanName") and not x.get("original") for x in cand_dubs):
+            cand = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(s['subjectId']))}"))
+            # Detail must really be that series with a title (provider
+            # load() throws otherwise), dubs need subjectId+lanName.
+            if opt_int(cand.get("subjectType"), 1) not in (2, 7):
+                continue
+            if not str(cand.get("title") or cand.get("name") or "").strip():
+                continue
+            cand_dubs = dicts(cand.get("dubs"))
+            if any(x.get("subjectId") and str(x.get("lanName") or "").strip()
+                   and not opt_bool(x.get("original")) for x in cand_dubs):
                 sid, det, dubs = s["subjectId"], cand, cand_dubs
                 break
         if sid:
@@ -144,26 +175,40 @@ def main():
 
     # Episode titles: resource pager rows carry se/ep/title (provider
     # ignores invalid rows and falls back to S#E#, so require some valid).
-    res = data_of(request(f"/wefeed-mobile-bff/subject-api/resource?subjectId={sid}&se=1&ep=1&page=1"))
-    rows = res.get("list") or []
-    valid = [i for i in rows if (i.get("se") or 0) > 0 and (i.get("ep") or 0) > 0
+    qsid = urllib.parse.quote(str(sid))
+    res = data_of(request(f"/wefeed-mobile-bff/subject-api/resource?subjectId={qsid}&se=1&ep=1&page=1"))
+    rows = dicts(res.get("list"))
+    valid = [i for i in rows if opt_int(i.get("se")) > 0 and opt_int(i.get("ep")) > 0
              and str(i.get("title") or "").strip()]
     check(valid, f"resource list has no valid se/ep/title rows ({len(rows)} rows)")
-    pager = res.get("pager") or {}
-    check("hasMore" not in pager or isinstance(pager["hasMore"], bool), "pager.hasMore not bool")
+    pager = res.get("pager") if isinstance(res.get("pager"), dict) else {}
+    # Provider stops paging when hasMore is absent; schema must carry it.
+    check(isinstance(pager.get("hasMore"), bool), "pager.hasMore missing/not bool")
+    # Season-info is the foundation of the episode list: check its shape.
+    seasons = dicts(data_of(request(
+        f"/wefeed-mobile-bff/subject-api/season-info?subjectId={qsid}")).get("seasons"))
+    check(seasons and all(1 <= opt_int(x.get("se")) <= 100 and opt_int(x.get("maxEp")) > 0
+                          for x in seasons),
+          f"season-info seasons malformed ({len(seasons)} rows)")
 
     # Recommendations: H5 unsigned endpoint. Provider treats this as
     # non-fatal and cover as optional, so only require usable id/name rows.
-    req = urllib.request.Request(f"https://h5-api.aoneroom.com/wefeed-h5api-bff/subject/recommend?subjectId={sid}",
+    req = urllib.request.Request(f"https://h5-api.aoneroom.com/wefeed-h5api-bff/subject/recommend?subjectId={qsid}",
         headers={"User-Agent": "Mozilla/5.0"})
+    # Provider treats recommendations as non-fatal: warn, do not fail.
     try:
-        items = json.loads(urllib.request.urlopen(req, timeout=20).read()).get("data", {}).get("movieItems") or []
+        root = json.loads(urllib.request.urlopen(req, timeout=20).read())
+        items = dicts((root.get("data") or {}).get("movieItems")) if isinstance(root, dict) else []
     except Exception as e:
-        raise SystemExit(f"FAIL: recommend endpoint: {type(e).__name__}: {e}")
-    usable = [i for i in items if i.get("id") and i.get("name")]
-    check(usable, f"recommend movieItems has no usable id/name rows ({len(items)} items)")
+        print(f"WARN: recommend endpoint down ({type(e).__name__}: {e}); provider returns empty list")
+        items = []
+    usable = [i for i in items if str(i.get("id") or "").strip()
+              and str(i.get("id")) != str(sid) and str(i.get("name") or "").strip()]
+    if items:
+        check(usable, f"recommend movieItems has no usable id/name rows ({len(items)} items)")
 
-    print(f"OK series={sid} dubs={len(dubs)} epRows={len(valid)}/{len(rows)} recs={len(usable)}/{len(items)}")
+    print(f"OK series={str(sid)[:20]} dubs={len(dubs)} epRows={len(valid)}/{len(rows)} recs={len(usable)}/{len(items)}")
 
 if __name__ == "__main__":
+    argparse.ArgumentParser(description=__doc__).parse_args()
     main()
