@@ -239,8 +239,16 @@ class MovieBoxHDProvider : MainAPI() {
                 response.headers["x-user"]?.let { absorbToken(it) }
 
                 if (response.code == 200) {
-                    mainUrl = host
-                    return JSONObject(response.body?.string() ?: "{}")
+                    // A 200 with a non-JSON body (WAF/challenge page) is a
+                    // host failure, not data: try the next host.
+                    val parsed = try {
+                        JSONObject(response.body?.string() ?: "{}")
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (parsed != null) return parsed
+                    lastError = "HTTP 200 with non-JSON body from $host"
+                    continue
                 }
                 lastError = "HTTP ${response.code}: ${(response.body?.string() ?: "").take(200)}"
                 // 406 = device soft-ban, 401/441 = token rejected: rotate and retry once.
@@ -449,7 +457,8 @@ class MovieBoxHDProvider : MainAPI() {
         val root = request("/wefeed-mobile-bff/subject-api/get?subjectId=$id")
         val data = root.optJSONObject("data") ?: root.optJSONObject("subject") ?: JSONObject()
         val titleRaw = data.optString("title").ifBlank { data.optString("name") }
-        val title = titleRaw.substringBefore("[").trim().ifBlank { "MovieBoxHD" }
+        val title = titleRaw.substringBefore("[").trim()
+        if (title.isBlank()) throw Exception("MovieBoxHD: title not found (id=$id)")
         val plot = data.optString("description")
         val releaseDate = data.optString("releaseDate")
         val year = releaseDate.take(4).toIntOrNull()
