@@ -138,6 +138,8 @@ def opt_int(v, default=0):
         except ValueError:
             pass
         t = v.strip(''.join(chr(c) for c in range(33)))
+        if any(c.isspace() for c in t):
+            return default
         if t in ("NaN", "+NaN", "-NaN"):
             return 0
         if t in ("Infinity", "+Infinity"):
