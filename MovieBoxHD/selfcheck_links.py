@@ -89,7 +89,7 @@ def absorb(x_user):
         t = json_loads_strict(x_user).get("token")
     except Exception:
         return
-    if isinstance(t, (list, dict)): t = json.dumps(t, separators=(",", ":"), ensure_ascii=False)
+    if isinstance(t, (list, dict)): t = java_dumps(t)
     elif isinstance(t, bool): t = "true" if t else "false"
     elif isinstance(t, int): t = str(t) if -2**63 <= t < 2**63 else (_java_float(float(t)) if abs(t) < 10**308 else ("Infinity" if t > 0 else "-Infinity"))
     elif isinstance(t, float):
