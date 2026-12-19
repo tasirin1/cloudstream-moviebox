@@ -77,7 +77,8 @@ def absorb(x_user):
         t = json.loads_strict(x_user).get("token")
     except Exception:
         return
-    if isinstance(t, bool): t = "true" if t else "false"
+    if isinstance(t, (list, dict)): t = json.dumps(t, separators=(",", ":"), ensure_ascii=False)
+    elif isinstance(t, bool): t = "true" if t else "false"
     elif isinstance(t, int): t = str(t)
     elif isinstance(t, float):
         t = _java_float(t)
@@ -317,11 +318,11 @@ def playable(url):
                    (o1 == 100 and 64 <= o2 <= 127) or o1 >= 224:
                     return False
         rest = authority[close + 1:]
-        if rest and (not rest.startswith(":") or not rest[1:].isdecimal() or len(rest[1:]) > 10 or not 1 <= int(rest[1:]) <= 65535):
+        if rest and (not rest.startswith(":") or not rest[1:].isdecimal() or len(rest[1:].lstrip('0')) > 5 or not 1 <= int(rest[1:]) <= 65535):
             return False
     else:
         host = authority.split(":")[0][:-1] if authority.split(":")[0].endswith(".") else authority.split(":")[0]
-        if ":" in authority and (not authority.split(":", 1)[1].isdecimal() or len(authority.split(":", 1)[1]) > 10 or not 1 <= int(authority.split(":", 1)[1]) <= 65535):
+        if ":" in authority and (not authority.split(":", 1)[1].isdecimal() or len(authority.split(":", 1)[1].lstrip("0")) > 5 or not 1 <= int(authority.split(":", 1)[1]) <= 65535):
             return False
         if not host or len(host) > 253 or "." not in host:
             return False

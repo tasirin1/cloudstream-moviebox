@@ -866,6 +866,7 @@ class MovieBoxHDProvider : MainAPI() {
             if (close <= 1) return false
             val inside = authority.substring(1, close)
             if (!inside.contains(":") || inside.any { it !in "0123456789abcdefABCDEF:." }) return false
+            if (inside.split(":").any { g -> if (g.contains(".")) g.split(".").any { it.length > 3 } else g.length > 4 }) return false
             if (inside.count { it == ':' } < 2 && !inside.contains("::")) return false
             if (inside.contains(":::") || inside.startsWith(":") && !inside.startsWith("::") ||
                 inside.endsWith(":") && !inside.endsWith("::")) return false
@@ -988,6 +989,7 @@ class MovieBoxHDProvider : MainAPI() {
         fun dubTag(sid: String) = dubLabels[sid]?.let { " ($it)" } ?: ""
 
         var captionBudget = 60
+        var captionScanned = 0
         val captionSeenAll = mutableSetOf<Pair<String, String>>()
         val captionLinkSeen = mutableSetOf<Pair<String, String>>()
         suspend fun collectFromPlayInfo(sid: String, se: Int, ep: Int) {
@@ -1023,21 +1025,23 @@ class MovieBoxHDProvider : MainAPI() {
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
                     (dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=${Uri.encode(sid)}&streamId=${Uri.encode(streamId)}")
-                        ?.optJSONArray("extCaptions")?.objects()?.takeIf { list -> list.any { isPlayableUrl(it.optString("url")) } }
+                        ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { isPlayableUrl(it.optString("url")) } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}")
-                            ?.optJSONArray("extCaptions")?.objects()?.takeIf { list -> list.any { isPlayableUrl(it.optString("url")) } }
+                            ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { isPlayableUrl(it.optString("url")) } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
-                            ?.optJSONArray("extCaptions")?.objects()
-                        ?: emptyList()).forEach { captionCallback(it, subtitleCallback, seenSubs) }
+                            ?.optJSONArray("extCaptions")?.objects(500)
+                        ?: emptyList()).forEach { if (++captionScanned <= 5000) captionCallback(it, subtitleCallback, seenSubs) }
                 }
             }
         }
 
         // 1. Movies (and some series) expose ready-made files here.
         var detail = dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
+        var usableScanned = 0
         fun usableDetectors(o: JSONObject?) = o?.optJSONArray("resourceDetectors")?.objects()?.any { d ->
             (episode == 0 && isPlayableUrl(d.optString("downloadUrl"))) ||
                 d.optJSONArray("resolutionList")?.objects()?.any { res ->
+                    if (++usableScanned > 20000) return@any false
                     val resEp = res.optInt("episode", res.optInt("ep", 0))
                     val resSe = res.optInt("se", 0)
                     val wanted = listOf(episode, season * 100 + episode, season * 10000 + episode)
@@ -1176,7 +1180,7 @@ class MovieBoxHDProvider : MainAPI() {
                 if (resourceCount >= 100) return@forEach
                 // Captions count even when this item's link is a
                 // placeholder; a playable link may come from elsewhere.
-                if (seenSubs.size < 500) item.optJSONArray("extCaptions")?.objects(500)?.forEach { captionCallback(it, subtitleCallback, seenSubs) }
+                if (seenSubs.size < 500 && captionScanned < 5000) item.optJSONArray("extCaptions")?.objects(500)?.forEach { if (++captionScanned <= 5000) captionCallback(it, subtitleCallback, seenSubs) }
                 val link = item.optString("resourceLink").takeIf { isPlayableUrl(it) }
                     ?: item.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
                 if (seenLinks.add(link)) {
@@ -1229,22 +1233,22 @@ class MovieBoxHDProvider : MainAPI() {
 
     private suspend fun newVideoLink(url: String, quality: Int, headers: Map<String, String> = emptyMap(), dub: String = "") = newExtractorLink(
         source = name,
-        name = "$name ${if (quality > 0) "${quality}p" else "auto"}$dub",
+        name = "$name ${if (quality in 1..4320) "${quality}p" else "auto"}$dub",
         url = url,
         type = linkTypeOf(url),
     ) {
         // api6 CDN 429s with Referer; H5 series CDN requires movie-box.co Referer.
-        this.quality = if (quality > 0) quality else Qualities.Unknown.value
+        this.quality = if (quality in 1..4320) quality else Qualities.Unknown.value
         if (headers.isNotEmpty()) this.headers = headers
     }
 
     private suspend fun newSignedStream(url: String, quality: Int, signCookie: String, dub: String = "") = newExtractorLink(
         source = name,
-        name = "$name stream ${if (quality > 0) "${quality}p" else ""}$dub".trim(),
+        name = "$name stream ${if (quality in 1..4320) "${quality}p" else ""}$dub".trim(),
         url = url,
         type = linkTypeOf(url, infer = true),
     ) {
-        this.quality = if (quality > 0) quality else Qualities.Unknown.value
+        this.quality = if (quality in 1..4320) quality else Qualities.Unknown.value
         if (signCookie.isNotBlank()) this.headers = mapOf("Cookie" to signCookie)
     }
 }

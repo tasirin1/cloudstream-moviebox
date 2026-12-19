@@ -76,7 +76,8 @@ def absorb(x_user):
         token = json.loads_strict(x_user).get("token")
     except Exception:
         return
-    if isinstance(token, bool): token = "true" if token else "false"
+    if isinstance(token, (list, dict)): token = json.dumps(token, separators=(",", ":"), ensure_ascii=False)
+    elif isinstance(token, bool): token = "true" if token else "false"
     elif isinstance(token, int): token = str(token)
     elif isinstance(token, float):
         token = java_float_str(token) if 'java_float_str' in globals() else _java_float(token)
@@ -89,8 +90,10 @@ def opt_int(v, default=0):
     if isinstance(v, bool):
         return default
     if isinstance(v, (int, float)):
-        if v != v or v in (float("inf"), float("-inf")):
+        if v != v:
             return default
+        if v in (float("inf"), float("-inf")):
+            return 2**31 - 1 if v > 0 else -2**31
         # Double.intValue() saturates instead of growing unbounded.
         return max(-2**31, min(int(v), 2**31 - 1))
     if isinstance(v, str):
@@ -142,6 +145,8 @@ def java_str(v):
             return "Infinity" if v > 0 else "-Infinity"
     if isinstance(v, float):
         return _java_float(v)
+    if isinstance(v, (list, dict)):
+        return json.dumps(v, separators=(",", ":"), ensure_ascii=False)
     return v if isinstance(v, str) else ""
 
 def clean_id(v):
@@ -339,7 +344,7 @@ def main():
             if opt_int(s.get("subjectType"), 1) not in (2, 7):
                 continue
             try:
-                cand = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(s['subjectId']))}"))
+                cand = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(clean_id(s.get("subjectId")) or "")}"))
             except SystemExit:
                 continue
             # Detail must really be that series with a title (provider
@@ -348,10 +353,10 @@ def main():
                 continue
             if not (str(cand.get("title") or "").strip() or str(cand.get("name") or "").strip()):
                 continue
-            if str(cand.get("subjectId") or "") != str(s["subjectId"]):
+            if clean_id(cand.get("subjectId")) != clean_id(s.get("subjectId")):
                 continue
             try:
-                _alt = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(s['subjectId']))}&detail=1"))
+                _alt = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(clean_id(s.get("subjectId")) or "")}&detail=1"))
                 _by = {}
                 for d in dicts(cand.get("dubs")) + dicts(_alt.get("dubs")):
                     _k = clean_id(d.get("subjectId"))
@@ -384,7 +389,7 @@ def main():
             if any(clean_id(x.get("subjectId")) in _seen_d
                    and (str(x.get("lanName") or "").strip() or opt_bool(x.get("original")))
                    for x in dicts(cand.get("dubs"))):
-                sid, det, dubs = s["subjectId"], cand, cand_dubs
+                sid, det, dubs = clean_id(s.get("subjectId")), cand, cand_dubs
                 break
         if sid:
             break
