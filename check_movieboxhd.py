@@ -90,6 +90,8 @@ def opt_int(v, default=0):
     if isinstance(v, bool):
         return default
     if isinstance(v, int):
+        if not -2**63 <= v < 2**63:
+            return 2**31 - 1 if v > 0 else -2**31
         return ((v + 2**31) % 2**32) - 2**31
     if isinstance(v, float):
         if v != v:
@@ -158,7 +160,7 @@ def clean_id(v):
         s = json.dumps(v, separators=(",", ":"), ensure_ascii=False)
     else:
         s = java_str(v).strip()
-    if not s or len(s) > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
+    if not s or len(s.encode('utf-16-le')) // 2 > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
         return None
     return s
 

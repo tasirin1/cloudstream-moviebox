@@ -118,7 +118,7 @@ def clean_id(v):
             s = "Infinity" if v > 0 else "-Infinity"
     else:
         s = str(v).strip()
-    if not s or len(s) > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
+    if not s or len(s.encode('utf-16-le')) // 2 > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
         return None
     return s
 
@@ -259,7 +259,7 @@ def playable(url):
     if not (url.lower().startswith("http://") or url.lower().startswith("https://")):
         return False
     authority = url.split("://", 1)[1].split("/")[0].split("?")[0].split("#")[0]
-    if "\\" in authority:
+    if "\\" in authority and "@" in authority.split("\\", 1)[1]:
         return False
     if "@" in authority:
         authority = authority.rsplit("@", 1)[1]
@@ -280,7 +280,7 @@ def playable(url):
         low6 = ":".join((g.lstrip("0") or "0") if g and "." not in g else g for g in inside.lower().split(":"))
         if low6.startswith("64:ff9b:"):
             _parts = [g for g in low6.split(":") if g]
-            if len(_parts) >= 2 and "." not in low6:
+            if len(_parts) >= 4 and "." not in low6:
                 _hi = int(_parts[-2], 16); _o1, _o2 = _hi >> 8, _hi & 255
                 if _o1 in (0, 10, 127) or (_o1 == 172 and 16 <= _o2 <= 31) or \
                    (_o1 == 192 and _o2 == 168) or (_o1 == 169 and _o2 == 254) or \
@@ -514,7 +514,7 @@ if __name__ == "__main__":
                 if playable(r.get(key)):
                     real.append(r[key])
                     break
-        if playable(d.get("downloadUrl")):
+        if _scanned <= 20000 and playable(d.get("downloadUrl")):
             real.append(d["downloadUrl"])
     real = list(dict.fromkeys(real))[:2500]
     check(real, "no real detector links")

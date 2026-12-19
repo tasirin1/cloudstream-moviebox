@@ -666,7 +666,7 @@ class MovieBoxHDProvider : MainAPI() {
                         arr?.objects()?.forEach { d ->
                             val ds = cleanId(d.optString("subjectId")) ?: return@forEach
                             val cur = bySid[ds]
-                            bySid[ds] = if (cur == null) d else JSONObject(cur.toString()).apply {
+                            bySid[ds] = if (cur == null) d else cur.apply {
                                 if (optString("lanName").isBlank() && d.optString("lanName").isNotBlank())
                                     put("lanName", d.optString("lanName"))
                                 if (d.optBoolean("original")) put("original", true)
@@ -862,9 +862,11 @@ class MovieBoxHDProvider : MainAPI() {
 
     private fun validHttpUrl(url: String): Boolean {
         if (url.length > 8192 || url.any { it.code <= 32 || it.code == 127 }) return false
-        // OkHttp treats backslash as slash in special schemes: a
-        // backslash in the authority can hide the real (private) host.
-        if (url.substringAfter("://", "").substringBefore("/").contains('\\')) return false
+        // OkHttp treats backslash as slash in special schemes:
+        // 127.0.0.1\@example.com hides the real (private) host behind
+        // the @. A plain backslash path separator stays allowed.
+        val authSeg = url.substringAfter("://", "").substringBefore("/").substringBefore("?").substringBefore("#")
+        if ('\\' in authSeg && "@" in authSeg.substringAfter('\\')) return false
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return false
         var authority = url.substringAfter("://", "").substringBefore("/").substringBefore("?").substringBefore("#")
         if ("@" in authority) authority = authority.substringAfterLast("@")
@@ -1026,15 +1028,16 @@ class MovieBoxHDProvider : MainAPI() {
                 val alreadySent = link != null && (link in seenLinks || link in seenSignedUrls)
                 val captionWorthy = (sentFresh || alreadySent) && link != null
                 if (captionWorthy && streamId.isNotBlank() && captionBudget > 0 &&
+                    seenSubs.size < 500 && captionScanned < 5000 &&
                     captionSeenAll.add(sid to streamId) &&
                     captionLinkSeen.add(sid to link!!)) {
                     captionBudget--
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
                     (dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=${Uri.encode(sid)}&streamId=${Uri.encode(streamId)}")
-                        ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { isPlayableUrl(it.optString("url")) } }
+                        ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { val u = it.optString("url"); isPlayableUrl(u) && u !in seenSubs } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}")
-                            ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { isPlayableUrl(it.optString("url")) } }
+                            ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { val u = it.optString("url"); isPlayableUrl(u) && u !in seenSubs } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
                             ?.optJSONArray("extCaptions")?.objects(500)
                         ?: emptyList()).forEach { if (++captionScanned <= 5000) captionCallback(it, subtitleCallback, seenSubs) }
@@ -1044,19 +1047,23 @@ class MovieBoxHDProvider : MainAPI() {
 
         // 1. Movies (and some series) expose ready-made files here.
         var detail = dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
-        var usableScanned = 0
-        fun usableDetectors(o: JSONObject?) = o?.optJSONArray("resourceDetectors")?.objects()?.any { d ->
-            (episode == 0 && isPlayableUrl(d.optString("downloadUrl"))) ||
-                d.optJSONArray("resolutionList")?.objects()?.any { res ->
-                    if (++usableScanned > 20000) return@any false
+        fun usableDetectors(o: JSONObject?): Boolean {
+            var scanned = 0
+            for (d in o?.optJSONArray("resourceDetectors")?.objects() ?: emptyList()) {
+                if (episode == 0 && isPlayableUrl(d.optString("downloadUrl"))) return true
+                for (res in d.optJSONArray("resolutionList")?.objects() ?: emptyList()) {
+                    if (++scanned > 20000) return false
                     val resEp = res.optInt("episode", res.optInt("ep", 0))
                     val resSe = res.optInt("se", 0)
                     val wanted = listOf(episode, season * 100 + episode, season * 10000 + episode)
-                    (episode == 0 || resEp == 0 || resEp in wanted) &&
+                    if ((episode == 0 || resEp == 0 || resEp in wanted) &&
                         (episode == 0 || resSe == 0 || resSe == season) &&
-                        (isPlayableUrl(res.optString("resourceLink")) || isPlayableUrl(res.optString("url")))
-                } == true
-        } == true
+                        (isPlayableUrl(res.optString("resourceLink")) || isPlayableUrl(res.optString("url"))))
+                        return true
+                }
+            }
+            return false
+        }
         fun usableDubs(o: JSONObject?) =
             o?.optJSONArray("dubs")?.objects()?.any {
                 val d = cleanId(it.optString("subjectId")); d != null && d != id
@@ -1083,7 +1090,7 @@ class MovieBoxHDProvider : MainAPI() {
                                 src.optJSONArray("dubs")?.objects()?.forEach { d ->
                                     val ds = cleanId(d.optString("subjectId")) ?: return@forEach
                                     val old = bySid[ds]
-                                    bySid[ds] = if (old == null) d else JSONObject(old.toString()).apply {
+                                    bySid[ds] = if (old == null) d else old.apply {
                                         if (optString("lanName").isBlank() && d.optString("lanName").isNotBlank())
                                             put("lanName", d.optString("lanName"))
                                         if (d.optBoolean("original")) put("original", true)
