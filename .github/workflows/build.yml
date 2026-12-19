@@ -16,11 +16,13 @@ on:
       - 'MovieBoxHD/*.py'
 
 jobs:
+  # Build + verify with a read-only token: Gradle/JitPack dependency
+  # code never runs in a job that can write to the repository.
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Checkout source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -39,8 +41,6 @@ jobs:
         with:
           gradle-version: "8.13"
 
-      # Build before checking out the builds branch, so the write token is
-      # not sitting in a checkout while Gradle/JitPack dependencies run.
       - name: Build plugins
         run: |
           cd "$GITHUB_WORKSPACE/src"
@@ -59,20 +59,18 @@ jobs:
           # Old plugins.json must exist: without it the version-bump
           # gate below would silently never run.
           cp -f "$GITHUB_WORKSPACE/builds/plugins.json" /tmp/old-plugins.json
-          # Whitelist: builds carries only generated artifacts, so any
-          # stray file committed there is cleaned on the next publish.
-          find "$GITHUB_WORKSPACE/builds" -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          mkdir -p "$GITHUB_WORKSPACE/staged"
           find "$GITHUB_WORKSPACE/src" -mindepth 3 -maxdepth 3 -type f -name '*.cs3' \
-            -exec cp -p {} "$GITHUB_WORKSPACE/builds/" \;
-          cp -f "$GITHUB_WORKSPACE/src/build/plugins.json" "$GITHUB_WORKSPACE/builds/plugins.json"
-          cp -f "$GITHUB_WORKSPACE/src/repo.json" "$GITHUB_WORKSPACE/builds/repo.json"
-          ls -la "$GITHUB_WORKSPACE/builds"
+            -exec cp -p {} "$GITHUB_WORKSPACE/staged/" \;
+          cp -f "$GITHUB_WORKSPACE/src/build/plugins.json" "$GITHUB_WORKSPACE/staged/plugins.json"
+          cp -f "$GITHUB_WORKSPACE/src/repo.json" "$GITHUB_WORKSPACE/staged/repo.json"
+          ls -la "$GITHUB_WORKSPACE/staged"
 
       - name: Verify published artifacts
         run: |
-          cd "$GITHUB_WORKSPACE/builds"
+          cd "$GITHUB_WORKSPACE/staged"
           python3 - <<'PY'
-          import hashlib, json, os, sys
+          import hashlib, json, os, sys, zipfile
           entries = json.load(open("plugins.json"))
           old = {e.get("name"): e for e in json.load(open("/tmp/old-plugins.json"))}
           if not isinstance(entries, list) or not entries:
@@ -85,11 +83,19 @@ jobs:
           if sorted(names) != ["MovieBox", "MovieBoxHD"]:
               bad.append(f"plugin set {sorted(names)} != [MovieBox, MovieBoxHD]")
           for e in entries:
-              url = e.get("url", "")
-              if not url.startswith("https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/"):
-                  bad.append(f"{e.get('name')}: url outside builds branch: {url}")
-              name = e.get("url", "").rsplit("/", 1)[-1]
+              name = f"{e.get('name')}.cs3"
               listed.add(name)
+              want_url = f"https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/{name}"
+              if e.get("url") != want_url:
+                  bad.append(f"{e.get('name')}: url {e.get('url')} != {want_url}")
+              if type(e.get("version")) is not int:
+                  bad.append(f"{name}: version not int: {e.get('version')!r}")
+              if e.get("status") != 3:
+                  bad.append(f"{name}: status {e.get('status')} != 3 (Beta only)")
+              if e.get("repositoryUrl") != "https://github.com/tasirin1/cloudstream-moviebox":
+                  bad.append(f"{name}: repositoryUrl {e.get('repositoryUrl')}")
+              if not e.get("apiVersion") or not e.get("tvTypes") or not e.get("internalName"):
+                  bad.append(f"{name}: missing apiVersion/tvTypes/internalName")
               if not os.path.isfile(name):
                   bad.append(f"{name}: MISSING")
                   continue
@@ -102,8 +108,24 @@ jobs:
                   bad.append(f"{name}: fileSize {e.get('fileSize')} != {size}")
               if h != e.get("fileHash"):
                   bad.append(f"{name}: fileHash mismatch")
+              # Inside the cs3: manifest must match the entry, so swapped
+              # or stale artifacts cannot publish as the other plugin.
+              try:
+                  with zipfile.ZipFile(name) as z:
+                      zipped = z.namelist()
+                      if "classes.dex" not in zipped:
+                          bad.append(f"{name}: no classes.dex inside")
+                      manifest = json.loads(z.read("manifest.json"))
+                  if manifest.get("name") != e.get("name"):
+                      bad.append(f"{name}: manifest name {manifest.get('name')}")
+                  if manifest.get("version") != e.get("version"):
+                      bad.append(f"{name}: manifest version {manifest.get('version')} != {e.get('version')}")
+                  if not str(manifest.get("pluginClassName", "")).endswith("Plugin"):
+                      bad.append(f"{name}: manifest pluginClassName {manifest.get('pluginClassName')}")
+              except Exception as ex:
+                  bad.append(f"{name}: unreadable cs3/manifest: {ex}")
               prev = old.get(e.get("name"))
-              if prev and isinstance(prev.get("version"), int) and isinstance(e.get("version"), int):
+              if prev and type(prev.get("version")) is int and type(e.get("version")) is int:
                   if e["version"] < prev["version"]:
                       bad.append(f"{name}: version went down {prev['version']} -> {e['version']}")
                   if prev["version"] == e["version"] and prev.get("fileHash") != h:
@@ -115,6 +137,8 @@ jobs:
           # and point at this branch's plugins.json.
           try:
               repo = json.load(open("repo.json"))
+              if repo.get("manifestVersion") != 1:
+                  bad.append(f"repo.json manifestVersion {repo.get('manifestVersion')} != 1")
               if repo.get("pluginLists") != ["https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/plugins.json"]:
                   bad.append(f"repo.json pluginLists wrong: {repo.get('pluginLists')}")
           except Exception as ex:
@@ -125,14 +149,47 @@ jobs:
           print(f"OK: {len(entries)} plugins match plugins.json")
           PY
 
-      # Publish only from main; pull requests and manual runs on other
-      # branches build and verify but never touch the production builds.
+      - name: Upload staged artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: staged-plugins
+          path: staged/
+          if-no-files-found: error
+          retention-days: 1
+
+  # Publish only from main; pull requests and manual runs on other
+  # branches build and verify but never touch the production builds.
+  # This job runs no Gradle/dependency code.
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout builds branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: "builds"
+          path: "builds"
+          persist-credentials: false
+
+      - name: Download staged artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: staged-plugins
+          path: staged
+
       - name: Push builds
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd "$GITHUB_WORKSPACE/builds"
+          # Whitelist: builds carries only generated artifacts, so any
+          # stray file committed there is cleaned on the next publish.
+          find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          cp -p "$GITHUB_WORKSPACE/staged/"* .
           git config --local user.email "actions@github.com"
           git config --local user.name "GitHub Actions"
           git add -A
@@ -141,6 +198,7 @@ jobs:
             exit 0
           fi
           git commit -m "Build $GITHUB_SHA"
-          # Token only enters here, after build+verify; checkouts above
-          # run with persist-credentials: false.
-          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:builds
+          # Credential helper reads the token from env; it never appears
+          # in process arguments.
+          git config --local credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
+          git push "https://github.com/${GITHUB_REPOSITORY}.git" HEAD:builds

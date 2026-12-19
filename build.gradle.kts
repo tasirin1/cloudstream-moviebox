@@ -14,7 +14,7 @@ buildscript {
         mavenCentral()
         maven {
             url = uri("https://jitpack.io")
-            // JitPack only for the two GitHub-built deps; nothing else
+            // JitPack only for the GitHub-built deps below; nothing else
             // may resolve from there.
             content {
                 includeGroup("com.github.recloudstream.gradle")
@@ -37,7 +37,7 @@ allprojects {
         mavenCentral()
         maven {
             url = uri("https://jitpack.io")
-            // JitPack only for the two GitHub-built deps; nothing else
+            // JitPack only for the GitHub-built deps below; nothing else
             // may resolve from there.
             content {
                 includeGroup("com.github.recloudstream.gradle")
@@ -92,12 +92,20 @@ subprojects {
         }
     }
 
+    configurations.all {
+        resolutionStrategy {
+            // Transitive of the CloudStream gradle plugin; pin the
+            // JitPack tag to its commit so it cannot move under us.
+            force("com.github.vidstige:jadb:6dd039aeb5eb2df31c73eacd04ef11eb8e73c3ba")
+        }
+    }
+
     dependencies {
         val implementation by configurations
         val cloudstream by configurations
         cloudstream("com.lagradost:cloudstream3:pre-release")
         implementation(kotlin("stdlib"))
-        implementation("com.github.Blatzar:NiceHttp:0.4.16")
+        implementation("com.github.Blatzar:NiceHttp:8b37c52dde19c8ad3a57e51498c2856d3518be6c") // 0.4.16, pinned by commit
         implementation("org.jsoup:jsoup:1.22.1")
         implementation("androidx.annotation:annotation:1.9.1")
         implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")

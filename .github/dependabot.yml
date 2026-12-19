@@ -8,3 +8,7 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    ignore:
+      # AGP major waits for the Gradle major bump (held deliberately).
+      - dependency-name: "com.android.tools.build:gradle"
+        update-types: ["version-update:semver-major"]
