@@ -402,7 +402,7 @@ class MovieBoxHDProvider : MainAPI() {
     }
 
     private fun qualityOf(raw: String): Int =
-        raw.trim().trim('[', ']').take(200).split(',', ';', '|', ' ', '/').mapNotNull { tok ->
+        raw.trim().trim('[', ']').take(20000).split(',', ';', '|', ' ', '/').mapNotNull { tok ->
             val t = tok.trim().lowercase(Locale.ROOT)
             when {
                 t.startsWith("4k") || t.startsWith("uhd") -> 2160
@@ -483,7 +483,7 @@ class MovieBoxHDProvider : MainAPI() {
             if (!inStr && ch == '/' && i + 1 < text.length && text[i + 1] == '*') {
                 val end = text.indexOf("*/", i + 2); if (end < 0) break; i = end + 2; continue
             }
-            if (!inStr && ch == '/' && i + 1 < text.length && text[i + 1] == '/' && (i == 0 || text[i - 1] in " \t\n\r,{[")) {
+            if (!inStr && ch == '/' && i + 1 < text.length && text[i + 1] == '/' && (i == 0 || text[i - 1] in " \t\n\r,{[:=;")) {
                 val end = text.indexOf('\n', i + 2); if (end < 0) break; i = end + 1; continue
             }
             i++
@@ -566,7 +566,7 @@ class MovieBoxHDProvider : MainAPI() {
     )
 
     private fun JSONObject.allowedContent(strictWestern: Boolean = false): Boolean {
-        val title = optString("title").trim().take(20000).ifBlank { optString("name").trim().take(20000) }.trim()
+        val title = optString("title").trim().take(20000).takeIf { it != "null" }.orEmpty().ifBlank { optString("name").trim().take(20000).takeIf { it != "null" }.orEmpty() }.trim()
         if (title.isBlank()) return false
         val country = optString("countryName").trim().take(20000).lowercase(Locale.ROOT).replace(".", "")
         val genre = optString("genre").trim().take(20000).lowercase(Locale.ROOT)
@@ -677,7 +677,7 @@ class MovieBoxHDProvider : MainAPI() {
                 subjectsWithRaw(dataOf("/wefeed-mobile-bff/subject-api/list", "POST", body))
             }
         }
-        val sorted = if (kind == "list") raw.sortedByDescending { it.optString("releaseDate") } else raw
+        val sorted = if (kind == "list") raw.sortedByDescending { it.optString("releaseDate").trim().takeIf { d -> d.length >= 8 && d[0].isDigit() }?.split("-")?.joinToString("-") { p -> p.padStart(2, '0') } ?: "" } else raw
         val list = sorted.asSequence().mapNotNull { it.toSearchResponse(onlyType, filterContent = true, strictWestern = strictWestern) }
             .distinctBy { it.url }.take(200).toList()
 
@@ -734,7 +734,7 @@ class MovieBoxHDProvider : MainAPI() {
             ?.filter { it.optInt("staffType") == 1 }
             ?.distinctBy { listOf(it.optString("name").trim().take(200), it.optString("character").take(200), it.optString("avatarUrl").takeIf { u -> validHttpUrl(u) } ?: "") }
             ?.mapNotNull { staff ->
-                staff.optString("name").trim().take(200).takeIf { it.isNotBlank() }?.let { n ->
+                staff.optString("name").trim().take(200).takeIf { it.isNotBlank() && it != "null" }?.let { n ->
                     ActorData(Actor(n, staff.optString("avatarUrl").takeIf { validHttpUrl(it) }), roleString = staff.optString("character").take(200))
                 }
             }?.take(100) ?: emptyList()
@@ -786,10 +786,10 @@ class MovieBoxHDProvider : MainAPI() {
             if (dsid !in subjectIds) return@forEach
             if (dub.optBoolean("original")) {
                 originalSids += dsid
-                dubNames[dsid] = dub.optString("lanName").trim().take(100)
+                dubNames[dsid] = dub.optString("lanName").trim().take(100).takeIf { it != "null" }.orEmpty()
                     .takeIf { it.isNotBlank() } ?: "Original"
             } else if (dsid !in originalSids && (dsid !in dubNames || dubNames[dsid] == "Original")) {
-                dub.optString("lanName").trim().take(100).takeIf { it.isNotBlank() }?.let { dubNames[dsid] = it }
+                dub.optString("lanName").trim().take(100).takeIf { it != "null" }.orEmpty().takeIf { it.isNotBlank() }?.let { dubNames[dsid] = it }
             }
         }
 
@@ -1342,10 +1342,10 @@ class MovieBoxHDProvider : MainAPI() {
             if (sid in resourceSids) {
                 if (dub.optBoolean("original")) {
                     originalResourceSids += sid
-                    dubLabels[sid] = dub.optString("lanName").trim().take(100)
+                    dubLabels[sid] = dub.optString("lanName").trim().take(100).takeIf { it != "null" }.orEmpty()
                         .takeIf { it.isNotBlank() } ?: "Original"
                 } else if (sid !in originalResourceSids && (sid !in dubLabels || dubLabels[sid] == "Original")) {
-                    dub.optString("lanName").trim().take(100).takeIf { it.isNotBlank() }?.let { dubLabels[sid] = it }
+                    dub.optString("lanName").trim().take(100).takeIf { it != "null" }.orEmpty().takeIf { it.isNotBlank() }?.let { dubLabels[sid] = it }
                 }
             }
         }
