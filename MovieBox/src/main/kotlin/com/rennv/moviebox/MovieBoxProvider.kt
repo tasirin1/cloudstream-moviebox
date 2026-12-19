@@ -401,11 +401,14 @@ class MovieBoxProvider : MainAPI() {
         }
     }
 
-    private suspend fun dataOf(pathWithQuery: String, method: String = "GET", body: String? = null): JSONObject? {
-        val root = request(pathWithQuery, method, body)
+    private fun pickData(root: JSONObject): JSONObject? {
         val usableKeys = listOf("subjectList", "subjects", "items", "results", "title", "name", "streams", "resourceDetectors", "dubs", "detailUrl", "movieItems", "extCaptions", "data", "list", "pager", "seasons")
         return root.optJSONObject("data")?.takeIf { d -> usableKeys.any { d.has(it) && d.optString(it).isNotBlank() && d.optString(it) !in listOf("{}", "[]", "0", "[\"\"]") } }
             ?: root.optJSONObject("subject") ?: root.optJSONObject("data")
+    }
+
+    private suspend fun dataOf(pathWithQuery: String, method: String = "GET", body: String? = null): JSONObject? {
+        return pickData(request(pathWithQuery, method, body))
     }
 
     /** Optional/fallback paths: failure means "no data", never fatal. */
@@ -442,7 +445,7 @@ class MovieBoxProvider : MainAPI() {
         }
         return try {
             val t = response.body.stringCapped()
-            if (!jsonDepthOk(t)) null else dataOf(JSONObject(t))
+            if (!jsonDepthOk(t)) null else pickData(JSONObject(t))
         } catch (_: Exception) { null } catch (_: StackOverflowError) { null }
     }
 
@@ -567,7 +570,7 @@ class MovieBoxProvider : MainAPI() {
         val text = resp.body.stringCapped()
         if (!jsonDepthOk(text)) return emptyList()
         val seenRec = mutableSetOf<String>()
-        val recItems = dataOf(JSONObject(text)).optJSONArray("movieItems")?.objects().orEmpty()
+        val recItems = pickData(JSONObject(text))?.optJSONArray("movieItems")?.objects().orEmpty()
         val recById = linkedMapOf<String, JSONObject>()
         recItems.forEach { item ->
             val k = cleanId(item.optString("id")) ?: return@forEach
