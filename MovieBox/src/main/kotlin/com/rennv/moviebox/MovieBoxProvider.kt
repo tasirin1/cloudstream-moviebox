@@ -252,12 +252,16 @@ class MovieBoxProvider : MainAPI() {
             // Atomic snapshot: gen/info/token are read under the same
             // lock rotation writes under, and the token is only used
             // when it was earned by this exact identity generation.
-            val (gen, info, authToken) = synchronized(identityLock) {
+            val (gen, info) = synchronized(identityLock) {
                 if (bootstrap) bootstrapRoundGen = identityGen
-                Triple(identityGen, clientInfo,
-                    if (!bootstrap && bearerGen == identityGen) bearer else null)
+                identityGen to clientInfo
             }
             for (host in HOSTS) {
+                // Re-read per host: an earlier host's error response may
+                // have just handed us a valid token via x-user.
+                val authToken = synchronized(identityLock) {
+                    if (!bootstrap && bearerGen == gen) bearer else null
+                }
                 val url = host + pathWithQuery
                 val ts = System.currentTimeMillis()
                 val headers = mutableMapOf(
@@ -503,7 +507,7 @@ class MovieBoxProvider : MainAPI() {
     }
 
     private fun cleanId(raw: String): String? =
-        raw.trim().takeIf { it.isNotBlank() && it.length <= 100 && it.none { c -> c == '|' || c.code <= 32 || c.code == 127 } }
+        raw.trim().takeIf { it.isNotBlank() && it.length <= 100 && it.none { c -> c == '|' || c == '/' || c.code <= 32 || c.code == 127 } }
 
     private fun JSONObject.toSearchResponse(onlyType: TvType? = null, filterContent: Boolean = true, strictWestern: Boolean = false): SearchResponse? {
         val id = cleanId(optString("subjectId")) ?: return null
@@ -595,7 +599,7 @@ class MovieBoxProvider : MainAPI() {
 
         // hasNext from the raw page size: a full page that filters down to
         // empty must not stop pagination.
-        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = (raw.count { it.optString("subjectId").isBlank() } + raw.map { it.optString("subjectId") }.filter { it.isNotBlank() }.distinct().size) >= 20)
+        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = raw.distinctBy { it.optString("subjectId").ifBlank { "t:" + it.optString("title").ifBlank { it.optString("name") } } }.size >= 20)
     }
 
     override suspend fun search(query: String, page: Int): SearchResponseList {
@@ -605,7 +609,7 @@ class MovieBoxProvider : MainAPI() {
         val raw = subjectsOf(dataOf("/wefeed-mobile-bff/subject-api/search/v2", "POST", body))
         val list = raw.asSequence().mapNotNull { it.toSearchResponse(filterContent = true) }
             .distinctBy { it.url }.take(200).toList()
-        return list.toNewSearchResponseList(hasNext = (raw.count { it.optString("subjectId").isBlank() } + raw.map { it.optString("subjectId") }.filter { it.isNotBlank() }.distinct().size) >= 20)
+        return list.toNewSearchResponseList(hasNext = raw.distinctBy { it.optString("subjectId").ifBlank { "t:" + it.optString("title").ifBlank { it.optString("name") } } }.size >= 20)
     }
 
     override suspend fun load(url: String): LoadResponse {
@@ -1003,7 +1007,7 @@ class MovieBoxProvider : MainAPI() {
                 var sentFresh = false
                 if (link != null) {
                     val quality = stream.optString("resolutions").take(200)
-                        .split(",").mapNotNull { it.trim().toIntOrNull() }.maxOrNull() ?: 0
+                        .split(",").mapNotNull { it.trim().toIntOrNull()?.takeIf { q -> q in 1..4320 } }.maxOrNull() ?: 0
                     val cookie = stream.optString("signCookie").takeIf { it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } } ?: ""
                     val fresh = streamCount < 30 && (if (cookie.isNotBlank()) seenSignedLinks.add(link to cookie)
                         else seenLinks.add(link))
@@ -1070,7 +1074,7 @@ class MovieBoxProvider : MainAPI() {
                             cur.put("detailUrl", alt.optString("detailUrl"))
                         if (!usableDetectors(cur) && usableDetectors(alt))
                             cur.put("resourceDetectors", alt.optJSONArray("resourceDetectors"))
-                        if (usableDubs(alt)) {
+                        if (alt.optJSONArray("dubs")?.objects()?.isNotEmpty() == true) {
                             val bySid = linkedMapOf<String, JSONObject>()
                             listOf(cur, alt).forEach { src ->
                                 src.optJSONArray("dubs")?.objects()?.forEach { d ->
@@ -1118,7 +1122,7 @@ class MovieBoxProvider : MainAPI() {
                 // One file, one label: the highest listed resolution. Sending
                 // the same URL once per resolution only fakes quality choices.
                 val quality = stream.optString("resolutions").take(200).split(",")
-                    .mapNotNull { it.trim().toIntOrNull()?.takeIf { q -> q > 0 } }
+                    .mapNotNull { it.trim().toIntOrNull()?.takeIf { q -> q in 1..4320 } }
                     .maxOrNull() ?: 0
                 // series H5 CDN needs movie-box.co Referer; api6 mobile CDN rejects it
                 if (seenLinks.add(link)) {
@@ -1177,10 +1181,10 @@ class MovieBoxProvider : MainAPI() {
                 }
             var resourceCount = 0
             chosen.forEach { item ->
-                if (resourceCount >= 100) return@forEach
                 // Captions count even when this item's link is a
-                // placeholder; a playable link may come from elsewhere.
+                // placeholder or the link cap is already full.
                 if (seenSubs.size < 500 && captionScanned < 5000) item.optJSONArray("extCaptions")?.objects(500)?.forEach { if (++captionScanned <= 5000) captionCallback(it, subtitleCallback, seenSubs) }
+                if (resourceCount >= 100) return@forEach
                 val link = item.optString("resourceLink").takeIf { isPlayableUrl(it) }
                     ?: item.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
                 if (seenLinks.add(link)) {

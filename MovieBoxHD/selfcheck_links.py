@@ -74,12 +74,12 @@ def absorb(x_user):
     if not x_user or not json_depth_ok(x_user):
         return
     try:
-        t = json.loads_strict(x_user).get("token")
+        t = json_loads_strict(x_user).get("token")
     except Exception:
         return
     if isinstance(t, (list, dict)): t = json.dumps(t, separators=(",", ":"), ensure_ascii=False)
     elif isinstance(t, bool): t = "true" if t else "false"
-    elif isinstance(t, int): t = str(t)
+    elif isinstance(t, int): t = str(t) if -2**63 <= t < 2**63 else (_java_float(float(t)) if abs(t) < 10**308 else ("Infinity" if t > 0 else "-Infinity"))
     elif isinstance(t, float):
         t = _java_float(t)
     if isinstance(t, str) and t and len(t) <= 4096 and all(33 <= ord(c) <= 126 for c in t):
@@ -111,7 +111,7 @@ def clean_id(v):
         v = json.dumps(v, separators=(",", ":"), ensure_ascii=False)
     if isinstance(v, float):
         s = _java_float(v)
-    elif isinstance(v, int) and abs(v) >= 2**63:
+    elif isinstance(v, int) and not -2**63 <= v < 2**63:
         try:
             s = _java_float(float(v))
         except OverflowError:
@@ -215,7 +215,7 @@ def request(path, body=None, bootstrap=False):
                     if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
                         errors.append(f"{host} body too large/deep")
                         continue
-                    root = json.loads_strict(_raw) if _raw.strip() or not bootstrap else {}
+                    root = json_loads_strict(_raw) if _raw.strip() or not bootstrap else {}
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -273,6 +273,8 @@ def playable(url):
         if ":::" in inside or (inside.startswith(":") and not inside.startswith("::")) or \
            (inside.endswith(":") and not inside.endswith("::")):
             return False
+        if any(len(g) > 4 if "." not in g else any(len(o) > 3 for o in g.split(".")) for g in inside.split(":")):
+            return False
         low6 = ":".join((g.lstrip("0") or "0") if g and "." not in g else g for g in inside.lower().split(":"))
         if low6.startswith("64:ff9b:"):
             _parts = [g for g in low6.split(":") if g]
@@ -318,11 +320,11 @@ def playable(url):
                    (o1 == 100 and 64 <= o2 <= 127) or o1 >= 224:
                     return False
         rest = authority[close + 1:]
-        if rest and (not rest.startswith(":") or not rest[1:].isdecimal() or len(rest[1:].lstrip('0')) > 5 or not 1 <= int(rest[1:]) <= 65535):
+        if rest and (not rest.startswith(":") or not rest[1:].isdecimal() or len(rest[1:].lstrip('0')) > 5 or not 1 <= int(rest[1:].lstrip('0') or '0') <= 65535):
             return False
     else:
         host = authority.split(":")[0][:-1] if authority.split(":")[0].endswith(".") else authority.split(":")[0]
-        if ":" in authority and (not authority.split(":", 1)[1].isdecimal() or len(authority.split(":", 1)[1].lstrip("0")) > 5 or not 1 <= int(authority.split(":", 1)[1]) <= 65535):
+        if ":" in authority and (not authority.split(":", 1)[1].isdecimal() or len(authority.split(":", 1)[1].lstrip("0")) > 5 or not 1 <= int(authority.split(":", 1)[1].lstrip("0") or "0") <= 65535):
             return False
         if not host or len(host) > 253 or "." not in host:
             return False
@@ -450,7 +452,7 @@ def web_play(sid, se, ep):
         if resp.status != 200:
             return {}
         _raw = resp.read(8_388_609)
-        root = json.loads_strict(_raw) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
+        root = json_loads_strict(_raw) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
     return root if isinstance(root, dict) else {}
 
 
@@ -491,8 +493,12 @@ if __name__ == "__main__":
     # Same sources as provider detector path: resourceLink, url, and
     # downloadUrl (movie only, which SID is).
     real = []
+    _scanned = 0
     for d in dicts(detail.get("resourceDetectors")):
         for r in dicts(d.get("resolutionList")):
+            _scanned += 1
+            if _scanned > 20000:
+                break
             for key in ("resourceLink", "url"):
                 if playable(r.get(key)):
                     real.append(r[key])

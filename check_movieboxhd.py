@@ -73,12 +73,12 @@ def absorb(x_user):
     if not x_user or not json_depth_ok(x_user):
         return
     try:
-        token = json.loads_strict(x_user).get("token")
+        token = json_loads_strict(x_user).get("token")
     except Exception:
         return
     if isinstance(token, (list, dict)): token = json.dumps(token, separators=(",", ":"), ensure_ascii=False)
     elif isinstance(token, bool): token = "true" if token else "false"
-    elif isinstance(token, int): token = str(token)
+    elif isinstance(token, int): token = java_str(token)
     elif isinstance(token, float):
         token = java_float_str(token) if 'java_float_str' in globals() else _java_float(token)
     if isinstance(token, str) and token and len(token) <= 4096 and all(33 <= ord(c) <= 126 for c in token):
@@ -89,7 +89,9 @@ def opt_int(v, default=0):
     # Integer.parseInt (so "2.0"/" 2 "/"2e0" fall back), booleans too.
     if isinstance(v, bool):
         return default
-    if isinstance(v, (int, float)):
+    if isinstance(v, int):
+        return ((v + 2**31) % 2**32) - 2**31
+    if isinstance(v, float):
         if v != v:
             return default
         if v in (float("inf"), float("-inf")):
@@ -137,7 +139,7 @@ def java_str(v):
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, int):
-        if abs(v) < 2**63:
+        if -2**63 <= v < 2**63:
             return str(v)
         try:
             return _java_float(float(v))
@@ -241,7 +243,7 @@ def request(path_q, method="GET", body=None, bootstrap=False):
                     if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
                         errors.append(f"{host} body too large/deep")
                         continue
-                    root = json.loads_strict(_raw) if _raw.strip() or not bootstrap else {}
+                    root = json_loads_strict(_raw) if _raw.strip() or not bootstrap else {}
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -449,7 +451,7 @@ def main():
             if resp.status != 200:
                 raise SystemExit(f"FAIL: recommend HTTP {resp.status}")
             _raw = resp.read(8_388_609)
-            root = json.loads_strict(_raw) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
+            root = json_loads_strict(_raw) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
         _data = root.get("data") if isinstance(root, dict) else None
         items = dicts(_data.get("movieItems")) if isinstance(_data, dict) else []
     except Exception as e:
