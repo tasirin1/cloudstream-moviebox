@@ -27,6 +27,8 @@ def decode_body(raw):
         return raw.decode("utf-32", "replace")
     if raw.startswith(codecs.BOM_UTF16_LE) or raw.startswith(codecs.BOM_UTF16_BE):
         return raw.decode("utf-16", "replace")
+    if len(raw) > 7 and raw[1:4] == b"\x00\x00\x00" and raw[5:8] == b"\x00\x00\x00":
+        return raw.decode("utf-32-le", "replace")
     if len(raw) > 3 and raw[1:2] == b"\x00" and raw[3:4] == b"\x00":
         return raw.decode("utf-16-le", "replace")
     if len(raw) > 3 and raw[0:1] == b"\x00" and raw[2:3] == b"\x00":
@@ -144,14 +146,14 @@ def absorb(x_user):
 
 
 def json_depth_ok(raw):
-    depth = 0; in_str = False; esc = False
+    depth = 0; in_str = False; esc = False; quote = '"'
     text = raw.decode("utf-8", "ignore") if isinstance(raw, bytes) else str(raw)
     for ch in text:
         if in_str:
             if esc: esc = False
             elif ch == "\\": esc = True
-            elif ch == '"': in_str = False
-        elif ch == '"': in_str = True
+            elif ch == quote: in_str = False
+        elif ch in "\"'": in_str = True; quote = ch
         elif ch in "{[":
             depth += 1
             if depth > 100: return False
@@ -621,6 +623,21 @@ def range_ok(url, headers=None, _depth=0):
         return False
 
 
+def data_of(root, allow_subject=True):
+    # Provider dataOf() accepts "data" or "subject" for every endpoint.
+    if isinstance(root, dict):
+        _keys = ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons")
+        for key in ("data", "subject"):
+            val = root.get(key)
+            if isinstance(val, dict) and any(k in val and ktrim(java_str(val[k])) not in ("", "{}", "[]", "0", '[""]') for k in _keys):
+                return val
+        for key in ("data", "subject"):
+            val = root.get(key)
+            if isinstance(val, dict):
+                return val
+    return {}
+
+
 def web_play(sid, se, ep):
     root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}")
     detail = next((root[k] for k in ("data","subject") if isinstance(root.get(k), dict) and any(_kk in root[k] and ktrim(java_str(root[k][_kk])) not in ("", "{}", "[]", "0", '[""]') for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(root, dict) else None
@@ -776,9 +793,11 @@ if __name__ == "__main__":
         web_root = web_play(SERIES_SID, 1, 1)
         _seen_w = set()
         web_streams = []
-        for st in dicts((web_root.get("data") or {}).get("streams")):
-            if playable(st.get("url")) and st["url"] not in _seen_w:
-                _seen_w.add(st["url"]); web_streams.append(st)
+        for st in dicts((data_of(web_root) or {}).get("streams")):
+            _ck = java_str(st.get("signCookie"))
+            _ck = _ck if _ck.strip() and len(_ck) <= 4096 and all(ord(c) == 9 or 32 <= ord(c) <= 126 for c in _ck) else ""
+            if playable(st.get("url")) and (st["url"], _ck) not in _seen_w:
+                _seen_w.add((st["url"], _ck)); web_streams.append(st)
                 if len(web_streams) >= 30:
                     break
     except SystemExit:

@@ -17,6 +17,8 @@ def decode_body(raw):
         return raw.decode("utf-32", "replace")
     if raw.startswith(codecs.BOM_UTF16_LE) or raw.startswith(codecs.BOM_UTF16_BE):
         return raw.decode("utf-16", "replace")
+    if len(raw) > 7 and raw[1:4] == b"\x00\x00\x00" and raw[5:8] == b"\x00\x00\x00":
+        return raw.decode("utf-32-le", "replace")
     if len(raw) > 3 and raw[1:2] == b"\x00" and raw[3:4] == b"\x00":
         return raw.decode("utf-16-le", "replace")
     if len(raw) > 3 and raw[0:1] == b"\x00" and raw[2:3] == b"\x00":
@@ -204,14 +206,14 @@ def opt_bool(v):
 
 
 def json_depth_ok(raw):
-    depth = 0; in_str = False; esc = False
+    depth = 0; in_str = False; esc = False; quote = '"'
     text = raw.decode("utf-8", "ignore") if isinstance(raw, bytes) else str(raw)
     for ch in text:
         if in_str:
             if esc: esc = False
             elif ch == "\\": esc = True
-            elif ch == '"': in_str = False
-        elif ch == '"': in_str = True
+            elif ch == quote: in_str = False
+        elif ch in "\"'": in_str = True; quote = ch
         elif ch in "{[":
             depth += 1
             if depth > 100: return False
@@ -618,7 +620,7 @@ def main():
                 raise SystemExit(f"FAIL: recommend HTTP {resp.status}")
             _raw = read_capped(resp, 8_388_609)
             root = json_loads_strict(decode_body(_raw)) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
-        _data = root.get("data") if isinstance(root, dict) else None
+        _data = data_of(root) if isinstance(root, dict) else None
         items = dicts(_data.get("movieItems")) if isinstance(_data, dict) else []
     except Exception as e:
         raise SystemExit(f"FAIL: recommend endpoint: {type(e).__name__}: {e}")
