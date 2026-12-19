@@ -1149,6 +1149,7 @@ class MovieBoxProvider : MainAPI() {
         if (labels.any { it.isBlank() || it.startsWith("-") || it.endsWith("-") ||
                 it.any { c -> (!c.isLetterOrDigit() && c != '-') || (c.isDigit() && c !in '0'..'9') } }) return false
         if (labels.any { it.lowercase(Locale.ROOT).startsWith("0x") }) return false
+        if (hostLow.contains("127.0.0.1") || hostLow.contains("127-0-0-1") || hostLow.contains("192.168.") || hostLow.contains("192-168-") || hostLow.contains("10.0.") || hostLow.contains(".nip.io") || hostLow.contains(".sslip.io")) return false
         if (labels.size >= 4 && labels.take(4).all { it.all { c -> c.isDigit() } }) {
             if (labels.any { it.length > 1 && it.startsWith("0") }) return false
             if (labels.all { it.all { c -> c.isDigit() } } && labels.size != 4) return false
