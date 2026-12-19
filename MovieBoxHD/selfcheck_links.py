@@ -215,12 +215,35 @@ def playable(url):
         inside = authority[1:close]
         if ":" not in inside or any(c not in "0123456789abcdefABCDEF:." for c in inside):
             return False
+        if inside.count(":") < 2 and "::" not in inside:
+            return False
+        if ":::" in inside or (inside.startswith(":") and not inside.startswith("::")) or \
+           (inside.endswith(":") and not inside.endswith("::")):
+            return False
+        low6 = inside.lower()
+        if low6 in ("::1", "0:0:0:0:0:0:0:1", "::") or low6.startswith(("fe8", "fe9", "fea", "feb", "fc", "fd")):
+            return False
+        if "." in low6:
+            v4 = low6.rsplit(":", 1)[1]
+            parts = v4.split(".")
+            if len(parts) != 4 or not all(x.isdigit() and int(x) <= 255 for x in parts):
+                return False
+            o = [int(x) for x in parts]
+            if o[0] in (0, 10, 127) or (o[0] == 172 and 16 <= o[1] <= 31) or \
+               (o[0] == 192 and o[1] == 168) or (o[0] == 169 and o[1] == 254):
+                return False
+        else:
+            groups = [g for g in low6.split(":") if g]
+            if len(groups) > 8 or any(len(g) > 4 for g in groups):
+                return False
+            if "::" not in low6 and len(groups) != 8:
+                return False
         rest = authority[close + 1:]
-        if rest and (not rest.startswith(":") or not rest[1:].lstrip("+").isdigit() or int(rest[1:]) > 65535):
+        if rest and (not rest.startswith(":") or not rest[1:].isdigit() or int(rest[1:]) > 65535):
             return False
     else:
-        host = authority.split(":")[0]
-        if ":" in authority and (not authority.split(":", 1)[1].lstrip("+").isdigit() or int(authority.split(":", 1)[1]) > 65535):
+        host = authority.split(":")[0].rstrip(".") if authority.split(":")[0].endswith(".") else authority.split(":")[0]
+        if ":" in authority and (not authority.split(":", 1)[1].isdigit() or int(authority.split(":", 1)[1]) > 65535):
             return False
         if not host or "." not in host:
             return False

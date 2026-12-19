@@ -291,8 +291,12 @@ class MovieBoxHDProvider : MainAPI() {
                     // A 200 with a non-JSON body (WAF/challenge page) is a
                     // host failure, not data: try the next host.
                     val parsed = try {
-                        JSONObject(response.body.stringCapped().ifBlank { if (bootstrap) "{}" else throw IllegalStateException("empty body") })
+                        val bodyText = response.body.stringCapped().ifBlank { if (bootstrap) "{}" else throw IllegalStateException("empty body") }
+                        if (!jsonDepthOk(bodyText)) throw IllegalStateException("json too deep")
+                        JSONObject(bodyText)
                     } catch (_: Exception) {
+                        null
+                    } catch (_: StackOverflowError) {
                         null
                     }
                     if (parsed != null) return parsed
@@ -425,8 +429,24 @@ class MovieBoxHDProvider : MainAPI() {
             try { response.body?.close() } catch (_: Exception) { }
             return null
         }
-        return try { JSONObject(response.body.stringCapped()).optJSONObject("data") }
-        catch (_: Exception) { null }
+        return try {
+            val t = response.body.stringCapped()
+            if (!jsonDepthOk(t)) null else JSONObject(t).optJSONObject("data")
+        } catch (_: Exception) { null } catch (_: StackOverflowError) { null }
+    }
+
+    private fun jsonDepthOk(text: String): Boolean {
+        var depth = 0; var inStr = false; var esc = false
+        for (ch in text) {
+            if (inStr) {
+                if (esc) esc = false else if (ch == '\\') esc = true else if (ch == '"') inStr = false
+            } else when (ch) {
+                '"' -> inStr = true
+                '{', '[' -> if (++depth > 100) return false
+                '}', ']' -> depth--
+            }
+        }
+        return true
     }
 
     // ------------------------------------------------------------------ parse
@@ -445,7 +465,7 @@ class MovieBoxHDProvider : MainAPI() {
     }
 
     private fun JSONArray.objects(): List<JSONObject> =
-        (0 until length()).mapNotNull { optJSONObject(it) }
+        (0 until minOf(length(), 10000)).mapNotNull { optJSONObject(it) }
 
     private val westernCountries = setOf(
         "united states", "usa", "united kingdom", "uk", "canada", "australia", "new zealand",
@@ -498,6 +518,7 @@ class MovieBoxHDProvider : MainAPI() {
         )
         if (resp.code != 200) { resp.body?.close(); return emptyList() }
         val text = resp.body.stringCapped()
+        if (!jsonDepthOk(text)) return emptyList()
         val seenRec = mutableSetOf<String>()
         JSONObject(text).optJSONObject("data")?.optJSONArray("movieItems")?.objects()?.mapNotNull { item ->
             val rid = item.optString("id").takeIf { it.isNotBlank() && it != id && it !in seenRec } ?: return@mapNotNull null
@@ -526,6 +547,8 @@ class MovieBoxHDProvider : MainAPI() {
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
+        emptyList()
+    } catch (_: StackOverflowError) {
         emptyList()
     }
 
@@ -639,9 +662,11 @@ class MovieBoxHDProvider : MainAPI() {
         // Episode titles from the resource pager, shared across dubs.
         // ponytail: cap 10 pages (~100 eps); later episodes fall back to S#E#
         val epTitles = mutableMapOf<String, String>()
+        val titleResourceItems = mutableListOf<JSONObject>()
         var page = 1
         while (page <= 10) {
             val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(id)}&se=1&ep=1&page=$page") ?: break
+            titleResourceItems += res.optJSONArray("list")?.objects() ?: emptyList()
             res.optJSONArray("list")?.objects()?.forEach { item ->
                 // Same decode as the fallback episode list: field may be
                 // ep or episode, plain or se*100+ep / se*10000+ep.
@@ -710,14 +735,7 @@ class MovieBoxHDProvider : MainAPI() {
         if (episodes.isEmpty()) {
             // Follow the resource pager like the title loop above:
             // season-info failing must not hide later episodes.
-            val list = mutableListOf<JSONObject>()
-            var fpage = 1
-            while (fpage <= 10) {
-                val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(id)}&se=1&ep=1&page=$fpage") ?: break
-                list += res.optJSONArray("list")?.objects() ?: emptyList()
-                if (res.optJSONObject("pager")?.optBoolean("hasMore") != true) break
-                fpage++
-            }
+            val list = titleResourceItems
             for (item in list) {
                 if (episodes.size >= 10000) break
                 val rawEp = item.optInt("episode", item.optInt("ep", 0))
@@ -766,8 +784,14 @@ class MovieBoxHDProvider : MainAPI() {
         Regex("^(\\d+):(\\d{1,2})(?::(\\d{1,2}))?$").find(value.trim())?.let { m ->
             val a = m.groupValues[1].toIntOrNull() ?: return null
             val b = m.groupValues[2].toIntOrNull() ?: return null
-            val total = if (m.groupValues[3].isNotEmpty()) a.toLong() * 60 + b else a.toLong()
-            return total.takeIf { it in 1..100000 }?.toInt()
+            if (b >= 60) return null
+            val secs = if (m.groupValues[3].isNotEmpty()) {
+                val c = m.groupValues[3].toIntOrNull() ?: return null
+                if (c >= 60) return null
+                a.toLong() * 3600 + b * 60L + c
+            } else a.toLong() * 60 + b
+            if (secs <= 0) return null
+            return ((secs + 59) / 60).takeIf { it in 1..100000 }?.toInt()
         }
         Regex("(\\d+(?:\\.\\d+)?)\\s*h", RegexOption.IGNORE_CASE).find(value)?.let { hours ->
             val h = hours.groupValues[1].toDoubleOrNull() ?: return null
@@ -799,15 +823,31 @@ class MovieBoxHDProvider : MainAPI() {
             if (inside.contains(":::") || inside.startsWith(":") && !inside.startsWith("::") ||
                 inside.endsWith(":") && !inside.endsWith("::")) return false
             val low6 = inside.lowercase(Locale.ROOT)
-            if (low6 == "::1" || low6.startsWith("fe8") || low6.startsWith("fe9") ||
+            if (low6 == "::1" || low6 == "0:0:0:0:0:0:0:1" || low6 == "::" ||
+                low6.startsWith("fe8") || low6.startsWith("fe9") ||
                 low6.startsWith("fea") || low6.startsWith("feb") ||
                 low6.startsWith("fc") || low6.startsWith("fd")) return false
+            if (low6.contains(".")) {
+                val v4 = low6.substringAfterLast(":")
+                val oct = v4.split(".").map { it.toIntOrNull() }
+                if (oct.size != 4 || oct.any { it == null || it !in 0..255 }) return false
+                val o = oct.filterNotNull()
+                if (o[0] in listOf(0, 10, 127) || (o[0] == 172 && o[1] in 16..31) ||
+                    (o[0] == 192 && o[1] == 168) || (o[0] == 169 && o[1] == 254)) return false
+            } else {
+                val groups = low6.split(":").filter { it.isNotEmpty() }
+                if (groups.size > 8 || groups.any { it.length > 4 }) return false
+                if (!low6.contains("::") && groups.size != 8) return false
+            }
             val rest = authority.substring(close + 1)
-            if (rest.isNotEmpty() && (!rest.startsWith(":") || rest.drop(1).toIntOrNull() !in 0..65535)) return false
+            if (rest.isNotEmpty() && (!rest.startsWith(":") || rest.drop(1).any { !it.isDigit() } ||
+                rest.drop(1).toIntOrNull() !in 0..65535)) return false
             return true
         }
-        val host = authority.substringBefore(":")
-        if (":" in authority && authority.substringAfter(":").toIntOrNull() !in 0..65535) return false
+        var host = authority.substringBefore(":")
+        if (host.endsWith(".")) host = host.dropLast(1)
+        if (":" in authority && (authority.substringAfter(":").any { !it.isDigit() } ||
+            authority.substringAfter(":").toIntOrNull() !in 0..65535)) return false
         if (host.isBlank() || !host.contains(".")) return false
         val labels = host.split(".")
         if (labels.any { it.isBlank() || it.startsWith("-") || it.endsWith("-") ||
@@ -877,7 +917,7 @@ class MovieBoxHDProvider : MainAPI() {
                     }
                 }
                 val streamId = stream.optString("id")
-                if (streamId.isNotBlank() && captionBudget > 0 && captionSeen.add(streamId)) {
+                if (link != null && streamId.isNotBlank() && captionBudget > 0 && captionSeen.add(streamId)) {
                     captionBudget--
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
