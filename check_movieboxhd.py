@@ -403,7 +403,7 @@ def subjects_of(node):
         else:
             for key, val in o.items():
                 if key not in by_id[k] or by_id[k][key] is None or \
-                        (not ktrim(java_str(by_id[k][key])) and ktrim(java_str(val))):
+                        (java_str(by_id[k][key]) in ('', '{}', '[]') or (isinstance(by_id[k][key], dict) and all(not ktrim(java_str(v)) for v in by_id[k][key].values()))) and java_str(val) not in ('', '{}', '[]'):
                     by_id[k][key] = val
     return order
 
@@ -430,9 +430,9 @@ def main():
             continue
         _india = __import__("re").compile(r"(?<![A-Za-z0-9_])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9_])")
         def _allowed(x):
-            _raw = take16(ktrim(java_str(x.get("title"))), 2000)
+            _raw = take16(ktrim(java_str(x.get("title"))), 20000)
             if not ktrim(_raw):
-                _raw = take16(ktrim(java_str(x.get("name"))), 2000)
+                _raw = take16(ktrim(java_str(x.get("name"))), 20000)
             _t = take16(ktrim(_raw), 500)
             if not _t:
                 return False

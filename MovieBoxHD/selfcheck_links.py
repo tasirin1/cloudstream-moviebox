@@ -381,7 +381,11 @@ def playable(url):
             _head = [int(g, 16) for g in low6.split(":") if g and "." not in g]
             if _head and 0xfec0 <= _head[0] <= 0xfeff:
                 return False
-            _mapped = bool(_head) and (_head[0] == 0xffff or (len(_head) >= 2 and _head[0] == 0x64 and _head[1] == 0xff9b))
+            _mapped = bool(_head) and (_head[0] == 0xffff or (len(_head) >= 2 and _head[0] == 0x64 and _head[1] == 0xff9b) or (len(_head) == 6 and all(g == 0 for g in _head[:5]) and _head[5] == 0xffff))
+            if len(_head) >= 2 and _head[0] == 0x3fff and _head[1] < 0x1000:
+                return False
+            if len(_head) == 1 and _head[0] == 0x3fff:
+                return False
             if low6.startswith("::") and not low6.startswith("::ffff:"):
                 return False
             if not _mapped and _head and not 0x2000 <= _head[0] <= 0x3fff:
@@ -441,7 +445,8 @@ def playable(url):
             if len(_exp) == 8:
                 if 0xfec0 <= _exp[0] <= 0xfeff:
                     return False
-                if not 0x2000 <= _exp[0] <= 0x3fff:
+                _mn = (all(g == 0 for g in _exp[:5]) and _exp[5] == 0xffff) or (_exp[0] == 0x64 and _exp[1] == 0xff9b and _exp[2] == 0)
+                if not _mn and not 0x2000 <= _exp[0] <= 0x3fff:
                     return False
                 if _exp[0] == 0x3fff and _exp[1] < 0x1000:
                     return False
@@ -546,7 +551,7 @@ def range_ok(url, headers=None, _depth=0):
                         return False
                     _vurl = urllib.parse.urljoin(url, variant)
                     _vp, _op = urllib.parse.urlsplit(_vurl), urllib.parse.urlsplit(url)
-                    _vh = headers if (_vp.scheme, _vp.hostname, _vp.port) == (_op.scheme, _op.hostname, _op.port) else None
+                    _vh = headers if (_vp.scheme, _vp.hostname, _vp.port or (443 if _vp.scheme == 'https' else 80)) == (_op.scheme, _op.hostname, _op.port or (443 if _op.scheme == 'https' else 80)) else None
                     return _depth < 2 and range_ok(_vurl, _vh, _depth + 1)
                 durs = [float(x) for x in re.findall(rb"#EXTINF:([0-9]+(?:\.[0-9]+)?)", body)]
                 if sum(durs) > 60:
@@ -591,7 +596,7 @@ def web_play(sid, se, ep):
     def _dp(o):
         v = (o or {}).get("detailUrl")
         v = java_str(v)
-        seg = take16(v, 2000).split("?")[0].split("#")[0].rstrip("/").split("/")[-1]
+        seg = v.split("?")[0].split("#")[0].rstrip("/").split("/")[-1]
         return seg if ktrim(seg) and len16(seg) <= 500 else ""
     if not _dp(detail):
         try:
@@ -721,7 +726,7 @@ if __name__ == "__main__":
     check(streams, "play-info returned no streams (schema changed?)")
     check(any(playable(st.get("url")) for st in streams),
           "play-info streams all bumper/placeholder (no playable stream)")
-    check(any(range_ok(st["url"], {"Cookie": st["signCookie"]} if isinstance(st.get("signCookie"), str) and st["signCookie"].strip() and len(st["signCookie"]) <= 4096 and all(ord(c) == 9 or 32 <= ord(c) <= 126 for c in st["signCookie"]) else None) for st in streams if playable(st.get("url"))),
+    check(any(range_ok(st["url"], {"Cookie": java_str(st.get("signCookie"))} if java_str(st.get("signCookie")).strip() and len(java_str(st.get("signCookie"))) <= 4096 and all(ord(c) == 9 or 32 <= ord(c) <= 126 for c in java_str(st.get("signCookie"))) else None) for st in streams if playable(st.get("url"))),
           "play-info streams none streamable")
     if not all(isinstance(st.get("url"), str) and st["url"] for st in streams):
         print("WARN: play-info has stream(s) without url; provider ignores them")

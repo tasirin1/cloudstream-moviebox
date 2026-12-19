@@ -393,7 +393,7 @@ class MovieBoxHDProvider : MainAPI() {
                 bootstrapFailedAt = System.currentTimeMillis()
                 throw e
             }
-            bootstrapTriedGen = bootstrapRoundGen
+            bootstrapTriedGen = gen
             bootstrapTriedAt = System.currentTimeMillis()
             synchronized(identityLock) {
                 if (bearerGen == identityGen) bearer else null
@@ -488,7 +488,12 @@ class MovieBoxHDProvider : MainAPI() {
                 while (keys.hasNext()) {
                     val key = keys.next()
                     if (!prev.has(key) || prev.isNull(key) ||
-                        ((prev.optString(key).isBlank() || prev.optString(key) in listOf("{}", "[]")) &&
+                        ((prev.optString(key).isBlank() || prev.optString(key) in listOf("{}", "[]") ||
+                            prev.optJSONObject(key)?.let { obj ->
+                                val ks = obj.keys(); var allBlank = true
+                                while (ks.hasNext()) { if (obj.optString(ks.next()).isNotBlank()) allBlank = false }
+                                allBlank
+                            } == true) &&
                             o.optString(key).isNotBlank() && o.optString(key) !in listOf("{}", "[]"))) {
                         prev.put(key, o.opt(key))
                     }
@@ -514,10 +519,10 @@ class MovieBoxHDProvider : MainAPI() {
     )
 
     private fun JSONObject.allowedContent(strictWestern: Boolean = false): Boolean {
-        val title = optString("title").trim().take(2000).ifBlank { optString("name").trim().take(2000) }.trim().take(500)
+        val title = optString("title").trim().take(20000).ifBlank { optString("name").trim().take(20000) }.trim()
         if (title.isBlank()) return false
-        val country = optString("countryName").trim().take(2000).take(200).lowercase(Locale.ROOT).replace(".", "")
-        val genre = optString("genre").trim().take(2000).take(1000).lowercase(Locale.ROOT)
+        val country = optString("countryName").trim().take(20000).lowercase(Locale.ROOT).replace(".", "")
+        val genre = optString("genre").trim().take(20000).lowercase(Locale.ROOT)
         val hay = "$title $country $genre".lowercase(Locale.ROOT)
         // Whole words only: "indiana jones" must not match "india".
         if (indiaRegex.containsMatchIn(hay)) return false
@@ -956,8 +961,11 @@ class MovieBoxHDProvider : MainAPI() {
                     .mapNotNull { it.toIntOrNull(16) }
                 if (headGroups.firstOrNull() in 0xfec0..0xfeff) return false
                 val mappedOrNat64 = headGroups.firstOrNull() == 0xffff ||
-                    (headGroups.size >= 2 && headGroups[0] == 0x64 && headGroups[1] == 0xff9b)
-                if (low6.startsWith("::") && !low6.startsWith("::ffff:")) return false
+                    (headGroups.size >= 2 && headGroups[0] == 0x64 && headGroups[1] == 0xff9b) ||
+                    (headGroups.size == 6 && headGroups.take(5).all { it == 0 } && headGroups[5] == 0xffff)
+                if (headGroups.size >= 2 && headGroups[0] == 0x3fff && headGroups[1] < 0x1000) return false
+                if (headGroups.size == 1 && headGroups[0] == 0x3fff) return false
+                if (low6.startsWith("::") && !low6.startsWith("::ffff:") && !mappedOrNat64) return false
                 if (!mappedOrNat64 && headGroups.isNotEmpty() && headGroups[0] !in 0x2000..0x3fff) return false
                 if (headGroups.size >= 3 && headGroups[0] == 0x64 && headGroups[1] == 0xff9b && headGroups[2] == 1) return false
                 if (headGroups.size >= 2 && headGroups[0] == 0x2001 &&
@@ -1004,7 +1012,9 @@ class MovieBoxHDProvider : MainAPI() {
                 } else vals.filterNotNull()
                 if (expanded.size == 8) {
                     if (expanded[0] in 0xfec0..0xfeff) return false
-                    if (expanded[0] !in 0x2000..0x3fff) return false
+                    val mappedNat = (expanded.take(5).all { it == 0 } && expanded[5] == 0xffff) ||
+                        (expanded[0] == 0x64 && expanded[1] == 0xff9b && expanded[2] == 0)
+                    if (!mappedNat && expanded[0] !in 0x2000..0x3fff) return false
                     if (expanded[0] == 0x3fff && expanded[1] < 0x1000) return false
                     if (expanded[0] == 0x64 && expanded[1] == 0xff9b && expanded[2] == 1) return false
                     if (expanded[0] == 0x2001 && (expanded[1] == 0xdb8 || expanded[1] < 0x200)) return false
@@ -1153,13 +1163,13 @@ class MovieBoxHDProvider : MainAPI() {
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
                     (dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=${Uri.encode(sid)}&streamId=${Uri.encode(streamId)}")
-                        ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { val u = it.optString("url"); isPlayableUrl(u) && seenSubs.none { k -> k[0] == u } } }
+                        ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { val u = it.optString("url"); val lg = it.optString("language").trim().take(100).ifBlank { it.optString("lanName").trim().take(100) }.ifBlank { it.optString("lan").trim().take(100) }.ifBlank { "Unknown" }; isPlayableUrl(u) && listOf(u, lg) !in seenSubs } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}")
-                            ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { val u = it.optString("url"); isPlayableUrl(u) && seenSubs.none { k -> k[0] == u } } }
+                            ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { val u = it.optString("url"); val lg = it.optString("language").trim().take(100).ifBlank { it.optString("lanName").trim().take(100) }.ifBlank { it.optString("lan").trim().take(100) }.ifBlank { "Unknown" }; isPlayableUrl(u) && listOf(u, lg) !in seenSubs } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
                             ?.optJSONArray("extCaptions")?.objects(500)
                         ?: emptyList()).also { caps ->
-                            if (caps.any { val u = it.optString("url"); isPlayableUrl(u) && seenSubs.none { k -> k[0] == u } }) {
+                            if (caps.any { val u = it.optString("url"); val lg = it.optString("language").trim().take(100).ifBlank { it.optString("lanName").trim().take(100) }.ifBlank { it.optString("lan").trim().take(100) }.ifBlank { "Unknown" }; isPlayableUrl(u) && listOf(u, lg) !in seenSubs }) {
                                 captionLinkSeen.add(sid to link)
                                 captionSeenAll.add(sid to streamId)
                             }
