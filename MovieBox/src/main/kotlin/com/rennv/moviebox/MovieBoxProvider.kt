@@ -52,7 +52,7 @@ import javax.crypto.spec.SecretKeySpec
  * An anonymous bearer token comes back in the `x-user` response header and is
  * required by search / play-info / resource.
  */
-class MovieBooXProvider : MainAPI() {
+class MovieBoxProvider : MainAPI() {
 
     companion object {
         private const val WEB_HOST = "https://movie-box.co"
@@ -104,24 +104,37 @@ class MovieBooXProvider : MainAPI() {
         @Volatile
         private var bearer: String? = null
 
-        // Guards clientInfo/bearer swaps so a token from the old identity
-        // never lands on the new one; tokenMutex dedups parallel bootstraps.
+        // identityGen binds every token to the identity that earned it:
+        // a late response from a rotated-away identity must not install
+        // its token on the new one. tokenMutex dedups bootstraps.
         private val identityLock = Any()
         private val tokenMutex = Mutex()
+        @Volatile private var bootstrapTriedGen = -1
+        @Volatile private var identityGen = 0
 
-        private fun rotateIdentity() {
+        /** Rotate only if nobody else already did for this generation. */
+        private fun rotateIdentityIf(gen: Int) {
             synchronized(identityLock) {
+                if (identityGen != gen) return
+                identityGen++
                 clientInfo = newClientInfo()
                 bearer = null
             }
         }
     }
 
-    override var name = "MovieBooX"
+    override var name = "MovieBox"
     override var mainUrl = HOSTS[0]
     override var lang = "id"
     override val hasMainPage = true
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
+    // BFF soft-bans parallel bursts; rows one after another instead.
+    override var sequentialMainPage = true
+    // Links need Referer/Cookie headers a Chromecast cannot send.
+    override val hasChromecastSupport = false
+    // mainUrl is never used for requests (HOSTS/WEB_HOST are fixed),
+    // so the clone-site override would only mislead.
+    override var canBeOverridden = false
 
     override val mainPage = mainPageOf(
         "ranking:4809349160627587984" to "Trending",
@@ -207,6 +220,10 @@ class MovieBooXProvider : MainAPI() {
         for (round in 0..1) {
             var banHit = false
             val authToken = if (!bootstrap) currentToken() else null
+            // Snapshot identity for the whole round: headers and any
+            // absorbed token stay paired even if another call rotates.
+            val gen = identityGen
+            val info = clientInfo
             for (host in HOSTS) {
                 val url = host + pathWithQuery
                 val ts = System.currentTimeMillis()
@@ -217,7 +234,7 @@ class MovieBooXProvider : MainAPI() {
                     "Connection" to "keep-alive",
                     "x-client-token" to xClientToken(ts),
                     "x-tr-signature" to xTrSignature(method, accept, contentType, url, body, ts),
-                    "x-client-info" to clientInfo,
+                    "x-client-info" to info,
                     "x-client-status" to "0",
                 )
                 authToken?.let { headers["Authorization"] = "Bearer $it" }
@@ -235,7 +252,7 @@ class MovieBooXProvider : MainAPI() {
                     continue
                 }
 
-                response.headers["x-user"]?.let { absorbToken(it) }
+                response.headers["x-user"]?.let { absorbToken(it, gen) }
 
                 if (response.code == 200) {
                     // A 200 with a non-JSON body (WAF/challenge page) is a
@@ -252,15 +269,19 @@ class MovieBooXProvider : MainAPI() {
                 lastError = "HTTP ${response.code}: ${(response.body?.string() ?: "").take(200)}"
                 // 406 = device soft-ban, 401/441 = token rejected: rotate and retry once.
                 if (response.code in listOf(401, 406, 441)) { banHit = true; break }
-                if (response.code !in listOf(403, 407, 429, 500, 502, 503, 504)) break
+                // Any other failure may be host-specific (regional 404,
+                // lagging replica): fall through to the next host.
             }
             if (round == 0 && banHit) {
                 // Also when this call IS the bootstrap: rotate and retry the
                 // same path with the fresh identity instead of giving up.
-                rotateIdentity()
+                rotateIdentityIf(gen)
+                // Bootstrap the fresh identity through the shared mutex
+                // path; parallel banned calls share one bootstrap instead
+                // of stampeding rotations that cancel each other out.
                 if (!bootstrap) {
                     try {
-                        request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap = true)
+                        currentToken()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -270,13 +291,15 @@ class MovieBooXProvider : MainAPI() {
             }
             break
         }
-        throw Exception("MovieBooX request failed: $lastError")
+        throw Exception("MovieBox request failed: $lastError")
     }
 
-    private fun absorbToken(xUser: String) {
+    private fun absorbToken(xUser: String, gen: Int) {
         try {
             JSONObject(xUser).optString("token").takeIf { it.isNotBlank() }?.let { token ->
-                synchronized(identityLock) { bearer = token }
+                synchronized(identityLock) {
+                    if (identityGen == gen) bearer = token
+                }
             }
         } catch (_: Exception) {
         }
@@ -288,6 +311,10 @@ class MovieBooXProvider : MainAPI() {
         // instead of stampeding the BFF and tripping the soft-ban.
         return tokenMutex.withLock {
             bearer?.let { return@withLock it }
+            // A bootstrap that returns no token must not be retried by
+            // every parallel caller in turn (soft-ban stampede).
+            if (bootstrapTriedGen == identityGen) return@withLock null
+            bootstrapTriedGen = identityGen
             request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap = true)
             bearer
         }
@@ -325,7 +352,11 @@ class MovieBooXProvider : MainAPI() {
                 "x-source" to "",
             ))
         } catch (e: CancellationException) { throw e } catch (_: Exception) { return null }
-        if (response.code != 200) return null
+        if (response.code != 200) {
+            // Close the body so the connection returns to the pool.
+            try { response.body?.close() } catch (_: Exception) { }
+            return null
+        }
         return try { JSONObject(response.body?.string().orEmpty()).optJSONObject("data") }
         catch (_: Exception) { null }
     }
@@ -341,8 +372,8 @@ class MovieBooXProvider : MainAPI() {
         node.optJSONArray("results")?.objects()?.forEach { r ->
             r.optJSONArray("subjects")?.let { arr -> out += arr.objects() }
         }
-        // The same subject can arrive under several alias fields.
-        return out.distinctBy { it.optString("subjectId").ifBlank { it.optString("title") } }
+        // Raw on purpose: hasNext needs the true page size before dedup.
+        return out
     }
 
     private fun JSONArray.objects(): List<JSONObject> =
@@ -353,15 +384,19 @@ class MovieBooXProvider : MainAPI() {
         "france", "germany", "spain", "italy", "ireland", "sweden", "norway", "denmark", "netherlands", "belgium", "austria", "switzerland", "poland", "portugal", "finland", "greece", "czech", "romania", "hungary", "iceland", "russia", "ukraine"
     )
 
+    private val indiaRegex = Regex(
+        "\\b(india|pakistan|bangladesh|nepal|sri lanka|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)\\b"
+    )
+
     private fun JSONObject.allowedContent(strictWestern: Boolean = false): Boolean {
         val title = optString("title").ifBlank { optString("name") }.trim()
         if (title.isBlank()) return false
         val country = optString("countryName").trim().lowercase(Locale.ROOT)
         val genre = optString("genre").lowercase(Locale.ROOT)
         val hay = "$title $country $genre".lowercase(Locale.ROOT)
-        val indiaJunk = listOf("india","pakistan","bangladesh","nepal","sri lanka","bollywood","hindi","tamil","telugu","malayalam","kannada","punjabi","bhojpuri","marathi","gujarati")
         // Whole words only: "indiana jones" must not match "india".
-        if (indiaJunk.any { Regex("\\b" + Regex.escape(it) + "\\b").containsMatchIn(hay) }) return false
+        if (indiaRegex.containsMatchIn(hay)) return false
+        if (strictWestern && country.isBlank()) return false
         if (country.isBlank()) return true // keep unknowns, only block india signals above
         if (strictWestern) return westernCountries.any {
             country == it || Regex("\\b" + Regex.escape(it) + "\\b").containsMatchIn(country)
@@ -375,7 +410,7 @@ class MovieBooXProvider : MainAPI() {
         if (filterContent && !allowedContent(strictWestern)) return null
         val type = if (optInt("subjectType", 1) in listOf(2, 7)) TvType.TvSeries else TvType.Movie
         if (onlyType != null && type != onlyType) return null
-        val cover = optJSONObject("cover")?.optString("url")?.takeIf { it.startsWith("http") }
+        val cover = optJSONObject("cover")?.optString("url")?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         val year = optString("releaseDate").take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
         return if (type == TvType.TvSeries) newTvSeriesSearchResponse(title, "$id|0|0", type) {
             posterUrl = cover
@@ -392,13 +427,20 @@ class MovieBooXProvider : MainAPI() {
             "https://h5-api.aoneroom.com/wefeed-h5api-bff/subject/recommend?subjectId=${Uri.encode(id)}",
             headers = mapOf("User-Agent" to "Mozilla/5.0"),
         ).body?.string().orEmpty()
+        val seenRec = mutableSetOf<String>()
         JSONObject(text).optJSONObject("data")?.optJSONArray("movieItems")?.objects()?.mapNotNull { item ->
-            val rid = item.optString("id").takeIf { it.isNotBlank() && it != id } ?: return@mapNotNull null
-            val rname = item.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val rid = item.optString("id").takeIf { it.isNotBlank() && it != id && seenRec.add(it) } ?: return@mapNotNull null
+            val rname = item.optString("name").trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            // Recommendations obey the same content filter as home/search.
+            val probe = JSONObject().put("title", rname)
+                .put("countryName", item.optString("countryName"))
+                .put("genre", item.optString("genre"))
+            if (!probe.allowedContent()) return@mapNotNull null
             val st = item.optString("subjectType")
             val type = if (st.contains("serie", ignoreCase = true) || st.contains("tv", ignoreCase = true)) TvType.TvSeries else TvType.Movie
-            val poster = item.optString("cover").takeIf { it.startsWith("http") }
-            val ryear = Regex("\\d{4}").find(item.optString("tag"))?.value?.toIntOrNull()
+            val poster = item.optString("cover").takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            val ryear = Regex("\\b(19|20)\\d{2}\\b").find(item.optString("tag"))?.value?.toIntOrNull()
+                ?.takeIf { it in 1900..2100 }
             if (type == TvType.TvSeries) newTvSeriesSearchResponse(rname, "$rid|0|0", type) {
                 this.posterUrl = poster
                 this.year = ryear
@@ -440,6 +482,7 @@ class MovieBooXProvider : MainAPI() {
         }
         val sorted = if (kind == "list") raw.sortedByDescending { it.optString("releaseDate") } else raw
         val list = sorted.mapNotNull { it.toSearchResponse(onlyType, filterContent = true, strictWestern = strictWestern) }
+            .distinctBy { it.url }
 
         // hasNext from the raw page size: a full page that filters down to
         // empty must not stop pagination.
@@ -452,6 +495,7 @@ class MovieBooXProvider : MainAPI() {
             .toString()
         val raw = subjectsOf(dataOf("/wefeed-mobile-bff/subject-api/search/v2", "POST", body))
         val list = raw.mapNotNull { it.toSearchResponse(filterContent = true) }
+            .distinctBy { it.url }
         return list.toNewSearchResponseList(hasNext = raw.size >= 20)
     }
 
@@ -461,13 +505,17 @@ class MovieBooXProvider : MainAPI() {
         val root = request("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
         val data = root.optJSONObject("data") ?: root.optJSONObject("subject") ?: JSONObject()
         val titleRaw = data.optString("title").ifBlank { data.optString("name") }
-        val title = titleRaw.substringBefore("[").trim()
-        if (title.isBlank()) throw Exception("MovieBooX: title not found (id=$id)")
+        // Strip a trailing " [tag]" only; "[REC]" is a real title.
+        val trimmedTitle = titleRaw.trim()
+        val title = (if (trimmedTitle.endsWith("]") && trimmedTitle.contains(" ["))
+            trimmedTitle.substringBeforeLast(" [") else trimmedTitle).trim()
+            .ifBlank { trimmedTitle }
+        if (title.isBlank()) throw Exception("MovieBox: title not found (id=$id)")
         val plot = data.optString("description")
         val releaseDate = data.optString("releaseDate")
         val year = releaseDate.take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
         val tags = data.optString("genre").split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { it.startsWith("http") }
+        val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7)
         val score = data.optString("imdbRatingValue").toDoubleOrNull()
             ?.takeIf { it in 0.0..10.0 }?.let { Score.from10(it.toString()) }
@@ -475,7 +523,7 @@ class MovieBooXProvider : MainAPI() {
             ?.filter { it.optInt("staffType") == 1 }
             ?.mapNotNull { staff ->
                 staff.optString("name").takeIf { it.isNotBlank() }?.let { n ->
-                    ActorData(Actor(n, staff.optString("avatarUrl").takeIf { it.startsWith("http") }), roleString = staff.optString("character"))
+                    ActorData(Actor(n, staff.optString("avatarUrl").takeIf { it.startsWith("http://") || it.startsWith("https://") }), roleString = staff.optString("character"))
                 }
             }?.distinctBy { it.actor.name } ?: emptyList()
         val recommendations = fetchRecommendations(id)
@@ -494,11 +542,13 @@ class MovieBooXProvider : MainAPI() {
         }
 
         // Series: seasons come from season-info, one call per dub (language variant).
+        // Cap dub variants too: total episodes are bounded below, but
+        // each dub is also a season-info request.
         val subjectIds = mutableListOf(id)
         val dubNames = mutableMapOf<String, String>()
         data.optJSONArray("dubs")?.objects()?.forEach { dub ->
             val dsid = dub.optString("subjectId").takeIf { it.isNotBlank() } ?: return@forEach
-            if (dsid !in subjectIds) subjectIds += dsid
+            if (dsid !in subjectIds && subjectIds.size < 8) subjectIds += dsid
             if (!dub.optBoolean("original")) {
                 dub.optString("lanName").takeIf { it.isNotBlank() }?.let { dubNames[dsid] = it }
             }
@@ -530,12 +580,15 @@ class MovieBooXProvider : MainAPI() {
         for (sid in subjectIds) {
             val seasons = dataOfOrNull("/wefeed-mobile-bff/subject-api/season-info?subjectId=${Uri.encode(sid)}")
                 ?.optJSONArray("seasons")?.objects() ?: continue
-            for (season in seasons) {
+            for (season in seasons.take(100)) {
                 val se = season.optInt("se", 1)
-                // Bound server values: a bogus maxEp must not hang/OOM the STB.
+                // Bound server values AND the aggregate: per-field caps
+                // alone still allow 100 seasons x 5000 eps x N dubs.
                 if (se !in 1..100) continue
+                if (episodes.size >= 10000) break
                 val maxEp = season.optInt("maxEp", 0).coerceIn(0, 5000)
                 for (ep in 1..maxEp) {
+                    if (episodes.size >= 10000) break
                     val key = "$sid|$se|$ep"
                     if (!seen.add(key)) continue
                     episodes += newEpisode(key, {
@@ -552,8 +605,19 @@ class MovieBooXProvider : MainAPI() {
             for (item in list) {
                 val rawEp = item.optInt("episode", item.optInt("ep", 0))
                 if (rawEp <= 0) continue
-                val se = if (rawEp >= 10000) rawEp / 10000 else if (rawEp >= 100) rawEp / 100 else 1
-                val ep = if (rawEp >= 10000) rawEp % 10000 else if (rawEp >= 100) rawEp % 100 else rawEp
+                val itemSe = item.optInt("se", 0)
+                // Encoded forms: se*10000+ep / se*100+ep. A plain
+                // multiple of 100 (episode 100) must not decode to ep 0,
+                // which loadLinks would treat as a movie.
+                val se: Int
+                val ep: Int
+                when {
+                    itemSe > 0 -> { se = itemSe; ep = if (rawEp >= 100 && rawEp / 100 == itemSe) rawEp % 100 else rawEp }
+                    rawEp >= 10000 && rawEp % 10000 != 0 -> { se = rawEp / 10000; ep = rawEp % 10000 }
+                    rawEp >= 100 && rawEp % 100 != 0 -> { se = rawEp / 100; ep = rawEp % 100 }
+                    else -> { se = 1; ep = rawEp }
+                }
+                if (ep <= 0) continue
                 val key = "$id|$se|$ep"
                 if (!seen.add(key)) continue
                 episodes += newEpisode(key, { this.season = se; this.episode = ep; this.name = epName(id, se, ep) }, false)
@@ -580,18 +644,19 @@ class MovieBooXProvider : MainAPI() {
         Regex("^(\\d+):(\\d{1,2})(?::(\\d{1,2}))?$").find(value.trim())?.let { m ->
             val a = m.groupValues[1].toIntOrNull() ?: return null
             val b = m.groupValues[2].toIntOrNull() ?: return null
-            return if (m.groupValues[3].isNotEmpty()) a * 60 + b else a
+            val total = if (m.groupValues[3].isNotEmpty()) a.toLong() * 60 + b else a.toLong()
+            return total.takeIf { it in 0..100000 }?.toInt()
         }
-        Regex("(\\d+)h").find(value)?.let { hours ->
-            val h = hours.groupValues[1].toIntOrNull() ?: return null
-            val minutes = Regex("(\\d+)m").find(value)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            return h * 60 + minutes
+        Regex("(\\d+)\\s*h", RegexOption.IGNORE_CASE).find(value)?.let { hours ->
+            val h = hours.groupValues[1].toLongOrNull() ?: return null
+            val minutes = Regex("(\\d+)\\s*m", RegexOption.IGNORE_CASE).find(value)?.groupValues?.get(1)?.toLongOrNull() ?: 0
+            return (h * 60 + minutes).takeIf { it in 0..100000 }?.toInt()
         }
         return Regex("(\\d+)").find(value)?.groupValues?.get(1)?.toIntOrNull()
     }
 
     private fun isPlayableUrl(url: String): Boolean {
-        if (!url.startsWith("http")) return false
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return false
         val u = url.lowercase(Locale.ROOT)
         // ponytail: drop known placeholder/ad clips; extend if log shows other markers
         return !u.contains("deprecation") && !u.contains("placeholder") && !u.contains("anti_piracy") && !u.contains("antipiracy") && !u.contains("/ad/") &&
@@ -617,7 +682,7 @@ class MovieBooXProvider : MainAPI() {
 
         suspend fun collectFromPlayInfo(sid: String, se: Int, ep: Int) {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
-            val streams = play.optJSONArray("streams")?.objects()
+            val streams = play.optJSONArray("streams")?.objects()?.takeIf { it.isNotEmpty() }
                 ?: play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()
             streams.forEach { stream ->
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
@@ -629,10 +694,12 @@ class MovieBooXProvider : MainAPI() {
                 }
                 val streamId = stream.optString("id")
                 if (streamId.isNotBlank()) {
+                    // takeIf isNotEmpty: an empty array is "no captions
+                    // here", not a reason to skip the fallback endpoints.
                     (dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=${Uri.encode(sid)}&streamId=${Uri.encode(streamId)}")
-                        ?.optJSONArray("extCaptions")?.objects()
+                        ?.optJSONArray("extCaptions")?.objects()?.takeIf { it.isNotEmpty() }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}")
-                            ?.optJSONArray("extCaptions")?.objects()
+                            ?.optJSONArray("extCaptions")?.objects()?.takeIf { it.isNotEmpty() }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
                             ?.optJSONArray("extCaptions")?.objects()
                         ?: emptyList()).forEach { captionCallback(it, subtitleCallback, seenSubs) }
@@ -641,8 +708,26 @@ class MovieBooXProvider : MainAPI() {
         }
 
         // 1. Movies (and some series) expose ready-made files here.
-        val detail = dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
-            ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")
+        var detail = dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
+        if (detail == null || (detail.optString("detailUrl").isBlank() &&
+                (detail.optJSONArray("resourceDetectors")?.length() ?: 0) == 0)) {
+            dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")
+                ?.let { detail = it }
+        }
+        // Dub labels first: webPlay/detector links below use them too.
+        val resourceSids = linkedSetOf(id)
+        detail?.optJSONArray("dubs")?.objects()?.forEach { dub ->
+            val sid = dub.optString("subjectId")
+            if (sid.isNotBlank() && resourceSids.size < 8) {
+                resourceSids += sid
+                if (dub.optBoolean("original")) {
+                    dubLabels[sid] = dub.optString("lanName").takeIf { it.isNotBlank() } ?: "Original"
+                } else {
+                    dub.optString("lanName").takeIf { it.isNotBlank() }?.let { dubLabels[sid] = it }
+                }
+            }
+        }
+        if (resourceSids.size > 1 && id !in dubLabels) dubLabels[id] = "Original"
         val detailPath = detail?.optString("detailUrl").orEmpty().trimEnd('/').substringAfterLast("/").substringBefore("?")
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()?.forEach { stream ->
@@ -686,16 +771,6 @@ class MovieBooXProvider : MainAPI() {
         }
 
         // 2. Per-episode resources.
-        val resourceSids = linkedSetOf(id)
-        detail?.optJSONArray("dubs")?.objects()?.forEach { dub ->
-            val sid = dub.optString("subjectId")
-            if (sid.isNotBlank()) {
-                resourceSids += sid
-                if (!dub.optBoolean("original")) {
-                    dub.optString("lanName").takeIf { it.isNotBlank() }?.let { dubLabels[sid] = it }
-                }
-            }
-        }
         for (sid in resourceSids) {
             val list = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(sid)}&se=$season&ep=$episode")
                 ?.optJSONArray("list")?.objects() ?: emptyList()
@@ -703,7 +778,11 @@ class MovieBooXProvider : MainAPI() {
             // Unknown episode (0) is acceptable; a different episode is not.
             // Never fall back to the whole list: that plays the wrong episode.
             val chosen = if (episode == 0) list
-                else list.filter { val e = it.optInt("episode", 0); e == 0 || e in wanted }
+                else list.filter {
+                    val e = it.optInt("episode", 0)
+                    val itemSe = it.optInt("se", 0)
+                    (e == 0 || e in wanted) && (itemSe == 0 || itemSe == season)
+                }
             chosen.forEach { item ->
                 val link = item.optString("resourceLink").takeIf { isPlayableUrl(it) }
                     ?: item.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
@@ -723,7 +802,7 @@ class MovieBooXProvider : MainAPI() {
         if (!found) {
             val hasDetail = detail != null
             val detCount = detail?.optJSONArray("resourceDetectors")?.length() ?: 0
-            throw Exception("MovieBooX no links: id=$id se=$season ep=$episode detail=$hasDetail det=$detCount sids=${resourceSids.joinToString(",")}")
+            throw Exception("MovieBox no links: id=$id se=$season ep=$episode detail=$hasDetail det=$detCount")
         }
         return true
     }
@@ -733,7 +812,7 @@ class MovieBooXProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         seenSubs: MutableSet<String> = mutableSetOf(),
     ) {
-        val url = caption.optString("url").takeIf { it.startsWith("http") } ?: return
+        val url = caption.optString("url").takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return
         if (!seenSubs.add(url)) return
         val lang = caption.optString("language")
             .ifBlank { caption.optString("lanName") }
@@ -746,7 +825,9 @@ class MovieBooXProvider : MainAPI() {
         source = name,
         name = "$name ${if (quality > 0) "${quality}p" else "auto"}$dub",
         url = url,
-        type = ExtractorLinkType.VIDEO,
+        type = if (url.contains(".mpd")) ExtractorLinkType.DASH
+        else if (url.contains(".m3u8")) ExtractorLinkType.M3U8
+        else ExtractorLinkType.VIDEO,
     ) {
         // api6 CDN 429s with Referer; H5 series CDN requires movie-box.co Referer.
         this.quality = if (quality > 0) quality else Qualities.Unknown.value

@@ -2,7 +2,7 @@ version = 20
 
 cloudstream {
     language = "id"
-    description = "MovieBooX (moviebox.ph) - movies and series, multi audio"
+    description = "MovieBox (moviebox.ph) - movies and series, multi audio"
     authors = listOf("Rennvol", "tasirin1")
 
     /**
