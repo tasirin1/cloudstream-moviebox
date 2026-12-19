@@ -556,13 +556,13 @@ class MovieBoxProvider : MainAPI() {
     private val westernCountries = setOf(
         "united states", "usa", "united kingdom", "uk", "canada", "australia", "new zealand",
         "france", "germany", "spain", "italy", "ireland", "sweden", "norway", "denmark", "netherlands", "belgium", "austria", "switzerland", "poland", "portugal", "finland", "greece", "czech", "romania", "hungary", "iceland", "russia", "ukraine",
-        "england", "scotland", "wales", "great britain", "britain", "america", "us", "czechia", "holland"
+        "england", "scotland", "wales", "great britain", "britain", "america", "us", "czechia", "holland", "luxembourg", "croatia", "bulgaria", "slovakia", "slovenia", "estonia", "latvia", "lithuania", "malta", "cyprus"
     )
 
     private val westernRegexes = westernCountries.map { Regex("\\b" + Regex.escape(it) + "\\b") }
     private val yearRegex = Regex("\\b(18|19|20)\\d{2}\\b")
     private val indiaRegex = Regex(
-        "(?<![a-z0-9])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri[ _-]lanka|sri[ _-]lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![a-z0-9])"
+        "(?<![a-z0-9])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|nepalese|sri[ _-]?lanka|sri[ _-]?lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![a-z0-9])"
     )
 
     private fun JSONObject.allowedContent(strictWestern: Boolean = false): Boolean {
