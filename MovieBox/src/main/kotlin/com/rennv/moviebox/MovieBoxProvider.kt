@@ -493,7 +493,7 @@ class MovieBoxProvider : MainAPI() {
                 '"' -> { inStr = true; quote = ch }
                 '\'' -> { var j = i - 2; while (j >= 0 && text[j] in " \t\n\r") j--; if (j >= 0 && text[j] in ":,[{=;") { inStr = true; quote = ch } }
                 '{', '[' -> if (++depth > 100) return false
-                '}', ']' -> depth--
+                '}', ']' -> if (depth > 0) depth--
             }
         }
         return true
