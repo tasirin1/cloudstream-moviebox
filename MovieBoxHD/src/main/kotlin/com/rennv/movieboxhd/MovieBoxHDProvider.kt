@@ -568,8 +568,8 @@ class MovieBoxHDProvider : MainAPI() {
     private fun JSONObject.allowedContent(strictWestern: Boolean = false): Boolean {
         val title = optString("title").trim().take(20000).takeIf { !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty().ifBlank { optString("name").trim().take(20000).takeIf { !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty() }.trim()
         if (title.isBlank()) return false
-        val country = optString("countryName").trim().take(20000).lowercase(Locale.ROOT).replace(".", "")
-        val genre = optString("genre").trim().take(20000).lowercase(Locale.ROOT)
+        val country = optString("countryName").trim().take(2000).lowercase(Locale.ROOT).replace(".", "")
+        val genre = optString("genre").trim().take(2000).lowercase(Locale.ROOT)
         val hay = "$title $country $genre".lowercase(Locale.ROOT)
         // Whole words only: "indiana jones" must not match "india".
         if (indiaRegex.containsMatchIn(hay)) return false
