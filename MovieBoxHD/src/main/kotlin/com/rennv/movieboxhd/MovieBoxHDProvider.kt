@@ -1142,7 +1142,7 @@ class MovieBoxHDProvider : MainAPI() {
         if (hostLow == "localhost" || hostLow.endsWith(".localhost") ||
             hostLow == "localhost.localdomain" || hostLow.endsWith(".localhost.localdomain") ||
             hostLow == "home.arpa" ||
-            listOf(".local", ".home.arpa", ".internal", ".onion", ".invalid", ".test", ".example", ".lan", ".home", ".corp", ".intranet", ".alt")
+            listOf(".local", ".localdomain", ".home.arpa", ".internal", ".onion", ".invalid", ".test", ".example", ".lan", ".home", ".corp", ".intranet", ".alt")
                 .any { hostLow.endsWith(it) }) return false
         val labels = host.split(".")
         if (labels.any { it.length > 63 }) return false
