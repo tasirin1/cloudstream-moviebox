@@ -1,16 +1,19 @@
 name: Build
 
 concurrency:
-  group: "build"
+  group: "build-${{ github.ref }}"
   cancel-in-progress: true
 
 on:
   workflow_dispatch:
+  pull_request:
   push:
     branches:
       - main
     paths-ignore:
-      - '*.md'
+      - '**/*.md'
+      - 'check_*.py'
+      - 'MovieBoxHD/*.py'
 
 jobs:
   build:
@@ -22,17 +25,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: "src"
-
-      - name: Checkout builds branch
-        uses: actions/checkout@v4
-        with:
-          ref: "builds"
-          path: "builds"
-
-      - name: Clean old builds
-        run: |
-          find "$GITHUB_WORKSPACE/builds" -maxdepth 1 -type f \( -name '*.cs3' -o -name '*.jar' \) -delete
-          rm -rf "$GITHUB_WORKSPACE/builds/.gradle" "$GITHUB_WORKSPACE/builds/.kotlin"
+          persist-credentials: false
 
       - name: Setup JDK 17
         uses: actions/setup-java@v4
@@ -45,13 +38,29 @@ jobs:
         with:
           gradle-version: "8.13"
 
+      # Build before checking out the builds branch, so the write token is
+      # not sitting in a checkout while Gradle/JitPack dependencies run.
       - name: Build plugins
         run: |
           cd "$GITHUB_WORKSPACE/src"
           gradle make makePluginsJson --no-daemon --stacktrace
+          ls -la build/plugins.json
+
+      - name: Checkout builds branch
+        uses: actions/checkout@v4
+        with:
+          ref: "builds"
+          path: "builds"
+
+      - name: Stage published artifacts
+        run: |
+          cp -f "$GITHUB_WORKSPACE/builds/plugins.json" /tmp/old-plugins.json 2>/dev/null || echo '[]' > /tmp/old-plugins.json
+          find "$GITHUB_WORKSPACE/builds" -maxdepth 1 -type f \( -name '*.cs3' -o -name '*.jar' \) -delete
+          rm -rf "$GITHUB_WORKSPACE/builds/.gradle" "$GITHUB_WORKSPACE/builds/.kotlin"
           find "$GITHUB_WORKSPACE/src" -mindepth 3 -maxdepth 3 -type f -name '*.cs3' \
             -exec cp -p {} "$GITHUB_WORKSPACE/builds/" \;
           cp -f "$GITHUB_WORKSPACE/src/build/plugins.json" "$GITHUB_WORKSPACE/builds/plugins.json"
+          cp -f "$GITHUB_WORKSPACE/src/repo.json" "$GITHUB_WORKSPACE/builds/repo.json"
           ls -la "$GITHUB_WORKSPACE/builds"
 
       - name: Verify published artifacts
@@ -60,28 +69,42 @@ jobs:
           python3 - <<'PY'
           import hashlib, json, os, sys
           entries = json.load(open("plugins.json"))
-          if not isinstance(entries, list):
-              sys.exit("plugins.json is not a JSON array")
+          old = {e.get("name"): e for e in json.load(open("/tmp/old-plugins.json"))}
+          if not isinstance(entries, list) or not entries:
+              sys.exit("plugins.json is empty or not a JSON array")
           bad = []
+          listed = set()
           for e in entries:
               name = e.get("url", "").rsplit("/", 1)[-1]
-              path = os.path.join(".", name)
-              if not os.path.isfile(path):
+              listed.add(name)
+              if not os.path.isfile(name):
                   bad.append(f"{name}: MISSING")
                   continue
-              size = os.path.getsize(path)
-              h = "sha256-" + hashlib.sha256(open(path, "rb").read()).hexdigest()
+              size = os.path.getsize(name)
+              if size == 0:
+                  bad.append(f"{name}: empty file")
+                  continue
+              h = "sha256-" + hashlib.sha256(open(name, "rb").read()).hexdigest()
               if size != e.get("fileSize"):
                   bad.append(f"{name}: fileSize {e.get('fileSize')} != {size}")
               if h != e.get("fileHash"):
                   bad.append(f"{name}: fileHash mismatch")
+              prev = old.get(e.get("name"))
+              if prev and prev.get("version") == e.get("version") and prev.get("fileHash") != h:
+                  bad.append(f"{name}: changed but version still {e.get('version')}; bump version in build.gradle.kts")
+          for f in os.listdir("."):
+              if f.endswith((".cs3", ".jar")) and f not in listed:
+                  bad.append(f"{f}: orphan artifact not in plugins.json")
           if bad:
               print("\n".join(bad))
               sys.exit("plugins.json does not match the built artifacts")
           print(f"OK: {len(entries)} plugins match plugins.json")
           PY
 
+      # Publish only from main; pull requests and manual runs on other
+      # branches build and verify but never touch the production builds.
       - name: Push builds
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
           cd "$GITHUB_WORKSPACE/builds"
           git config --local user.email "actions@github.com"
