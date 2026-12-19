@@ -46,7 +46,7 @@ def json_loads_strict(t):
                 def _keep(m):
                     _g=m.group(0); _qs.append(chr(34)+_g[1:-1].replace(chr(92)+chr(39),chr(39)).replace(chr(34),chr(92)+chr(34))+chr(34) if _g.startswith(chr(39)) else _g); return chr(34)+chr(0)+str(len(_qs)-1)+chr(0)+chr(34)
                 _t = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', _keep, t)
-                _u = re.sub(r'/\*.*?\*/', '', _t, flags=re.S)
+                _u = re.sub(r'/\*.*?\*/', '', _t, flags=re.S); _u = re.sub(r'(?m)(^|[\s,{\[:=;])//.*$', r'\1', _u); _u = re.sub(r'([:\[,])\s*\+?(\d+)\b', r'\1 \2', _u); _u = re.sub(r'([:\[,])\s*\.(\d+)', r'\1 0.\2', _u); _u = re.sub(r'(\d)\.([,}\]])', r'\1.0\2', _u)
                 _u = re.sub(r'([{,;]\s*)([A-Za-z_][\w]*)(\s*)[:=]', r'\1"\2"\3:', _u)
                 _u = re.sub(r',\s*([}\]])', r'\1', _u.replace(';', ','))
                 _u = re.sub(r':\s*([A-Za-z_][\w :/.\-@+#%&?=\']*?)(\s*[,}])', r': "\1"\2', _u)
@@ -437,6 +437,11 @@ def data_of(root, allow_subject=True):
         for key in ("subject", "data"):
             val = root.get(key)
             if isinstance(val, dict):
+                val = dict(val); _o = root.get("data") if key == "subject" else root.get("subject")
+                if isinstance(_o, dict):
+                    for _k, _v in _o.items():
+                        if _k not in val or not ktrim(java_str(val[_k])):
+                            val[_k] = _v
                 return val
     return {}
 
