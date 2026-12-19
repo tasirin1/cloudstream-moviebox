@@ -308,7 +308,7 @@ def request(path_q, method="GET", body=None, bootstrap=False):
                     if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
                         errors.append(f"{host} body too large/deep")
                         continue
-                    root = json_loads_strict(_raw) if ktrim(_raw) or not bootstrap else {}
+                    root = json_loads_strict(_raw) if _raw.strip() or not bootstrap else {}
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -393,9 +393,9 @@ def main():
         _india = __import__("re").compile(r"(?<![A-Za-z0-9_])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9_])")
         def _allowed(x):
             _raw = take16(java_str(x.get("title")), 2000)
-            if not ktrim(_raw):
+            if not _raw.strip():
                 _raw = take16(java_str(x.get("name")), 2000)
-            _t = take16(ktrim(_raw), 500)
+            _t = take16(_raw.strip(), 500)
             if not _t:
                 return False
             _hay = (_t + " " + take16(ktrim(take16(java_str(x.get("countryName")), 2000)), 200).lower().replace(".", "")

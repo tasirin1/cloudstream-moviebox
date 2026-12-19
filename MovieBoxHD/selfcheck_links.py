@@ -232,7 +232,7 @@ class _GuardedRedirect(urllib.request.HTTPRedirectHandler):
         if new is not None and ((new_p.hostname, new_p.port) != (old_p.hostname, old_p.port)
                 or (old_p.scheme == "https" and new_p.scheme == "http")):
             new.headers = {k: v for k, v in new.headers.items()
-                           if k.lower() not in ("authorization", "x-tr-signature", "x-client-token", "x-client-info")}
+                           if k.lower() not in ("authorization", "x-tr-signature", "x-client-token", "x-client-info", "cookie")}
         return new
 
 _OPENER = urllib.request.build_opener(_GuardedRedirect)
@@ -297,7 +297,7 @@ def request(path, body=None, bootstrap=False):
                     if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
                         errors.append(f"{host} body too large/deep")
                         continue
-                    root = json_loads_strict(_raw) if ktrim(_raw) or not bootstrap else {}
+                    root = json_loads_strict(_raw) if _raw.strip() or not bootstrap else {}
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -360,7 +360,7 @@ def playable(url):
         low6 = ":".join((g.lstrip("0") or "0") if g and "." not in g else g for g in inside.lower().split(":"))
         if low6.startswith("64:ff9b:"):
             _parts = [g for g in low6.split(":") if g]
-            if len(_parts) >= 4 and "." not in low6:
+            if len(_parts) >= 3 and "." not in low6:
                 _hi = int(_parts[-2], 16); _o1, _o2 = _hi >> 8, _hi & 255
                 if _o1 in (0, 10, 127) or (_o1 == 172 and 16 <= _o2 <= 31) or \
                    (_o1 == 192 and _o2 == 168) or (_o1 == 169 and _o2 == 254) or \
@@ -372,7 +372,11 @@ def playable(url):
             _head = [int(g, 16) for g in low6.split(":") if g and "." not in g]
             if _head and 0xfec0 <= _head[0] <= 0xfeff:
                 return False
-            if len(_head) >= 2 and _head[0] == 0x2001 and _head[1] == 0xdb8:
+            if len(_head) >= 2 and _head[0] == 0x2001 and (_head[1] == 0xdb8 or _head[1] < 0x200):
+                return False
+            if sum(1 for g in low6.split(":") if "." in g) != 1 or "." not in low6.rsplit(":", 1)[1]:
+                return False
+            if any(len(o) > 1 and o.startswith("0") for o in low6.rsplit(":", 1)[1].split(".")):
                 return False
             if _head and _head[0] == 0x100:
                 return False
@@ -421,7 +425,7 @@ def playable(url):
             if len(_exp) == 8:
                 if 0xfec0 <= _exp[0] <= 0xfeff:
                     return False
-                if _exp[0] == 0x2001 and _exp[1] == 0xdb8:
+                if _exp[0] == 0x2001 and (_exp[1] == 0xdb8 or _exp[1] < 0x200):
                     return False
                 if _exp[0] == 0x100 and _exp[1] == 0 and _exp[2] == 0 and _exp[3] == 0:
                     return False
@@ -518,7 +522,9 @@ def range_ok(url, headers=None, _depth=0):
                                     if ln.strip() and not ln.startswith("#")), "")
                     if not variant:
                         return False
-                    return _depth < 2 and range_ok(urllib.parse.urljoin(url, variant), headers, _depth + 1)
+                    _vurl = urllib.parse.urljoin(url, variant)
+                    _vh = headers if urllib.parse.urlsplit(_vurl).hostname == urllib.parse.urlsplit(url).hostname else None
+                    return _depth < 2 and range_ok(_vurl, _vh, _depth + 1)
                 durs = [float(x) for x in re.findall(rb"#EXTINF:([0-9]+(?:\.[0-9]+)?)", body)]
                 if sum(durs) > 60:
                     return True
@@ -681,7 +687,7 @@ if __name__ == "__main__":
     streams = streams + nested
     _seen_st = set(); _uniq = []
     for st in streams:
-        _k = java_str(st.get("id")) + "|" + java_str(st.get("url")) + "|" + java_str(st.get("signCookie")) + "|" + java_str(st.get("resolutions"))
+        _k = (java_str(st.get("id")), java_str(st.get("url")), java_str(st.get("signCookie")), java_str(st.get("resolutions")))
         if _k in _seen_st:
             continue
         _seen_st.add(_k); _uniq.append(st)
