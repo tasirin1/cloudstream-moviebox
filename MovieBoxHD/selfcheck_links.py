@@ -58,7 +58,7 @@ def absorb(x_user):
         t = json.loads(x_user).get("token")
     except Exception:
         return
-    if isinstance(t, str) and t.strip():
+    if isinstance(t, str) and t.strip() and len(t.strip()) <= 4096 and all(33 <= ord(c) <= 126 for c in t.strip()):
         token[0] = t.strip()
 
 def dicts(v):

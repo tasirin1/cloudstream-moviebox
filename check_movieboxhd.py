@@ -270,9 +270,9 @@ def main():
                 cand_dubs.append(_x)
                 if len(cand_dubs) >= 7:
                     break
-            if any(x.get("subjectId") and str(x.get("subjectId")) != str(s["subjectId"])
+            if any(str(x.get("subjectId") or "") in _seen_d
                    and (str(x.get("lanName") or "").strip() or opt_bool(x.get("original")))
-                   for x in cand_dubs):
+                   for x in dicts(cand.get("dubs"))):
                 sid, det, dubs = s["subjectId"], cand, cand_dubs
                 break
         if sid:
