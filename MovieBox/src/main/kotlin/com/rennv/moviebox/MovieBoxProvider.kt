@@ -566,7 +566,7 @@ class MovieBoxProvider : MainAPI() {
     )
 
     private fun JSONObject.allowedContent(strictWestern: Boolean = false): Boolean {
-        val title = optString("title").trim().take(20000).takeIf { !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty().ifBlank { optString("name").trim().take(20000).takeIf { !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty() }.trim()
+        val title = optString("title").trim().take(2000).takeIf { !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty().ifBlank { optString("name").trim().take(2000).takeIf { !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty() }.trim()
         if (title.isBlank()) return false
         val country = optString("countryName").trim().take(2000).lowercase(Locale.ROOT).replace(".", "")
         val genre = optString("genre").trim().take(2000).lowercase(Locale.ROOT)
@@ -623,7 +623,7 @@ class MovieBoxProvider : MainAPI() {
         }
         recById.values.asSequence().mapNotNull { item ->
             val rid = cleanId(item.optString("id"))?.takeIf { it != id && seenRec.add(it) } ?: return@mapNotNull null
-            val rname = item.optString("name").trim().take(20000).takeIf { !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty().ifBlank { item.optString("title").trim().take(20000).takeIf { !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty() }.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val rname = item.optString("name").trim().take(2000).takeIf { !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty().ifBlank { item.optString("title").trim().take(2000).takeIf { !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty() }.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             // Recommendations obey the same content filter as home/search.
             val probe = JSONObject().put("title", rname)
                 .put("countryName", item.optString("countryName"))
