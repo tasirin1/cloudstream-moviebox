@@ -402,13 +402,13 @@ class MovieBoxHDProvider : MainAPI() {
     }
 
     private fun qualityOf(raw: String): Int =
-        raw.trim().trim('[', ']').take(20000).replace(Regex("\\s*[x×]\\s*"), "x").split(',', ';', '|', ' ', '/').mapNotNull { tok ->
+        raw.trim().trim('[', ']').take(20000).replace(Regex("\\s*[xX×]\\s*"), "x").split(',', ';', '|', ' ', '/').mapNotNull { tok ->
             val t = tok.trim().lowercase(Locale.ROOT)
             when {
-                t.startsWith("4k") || t.startsWith("uhd") -> 2160
+                t.startsWith("4k") || t.startsWith("uhd") -> Regex("^(?:uhd|4k)(\\d{3,4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 2160
                 t.startsWith("8k") -> 4320
                 t.startsWith("2k") || t.startsWith("qhd") || t.startsWith("wqhd") -> 1440
-                t.startsWith("fhd") || t.startsWith("fullhd") -> 1080
+                t.startsWith("fhd") || t.startsWith("fullhd") -> Regex("^(?:fhd|fullhd)(\\d{3,4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 1080
                 t.startsWith("hd") && !t.startsWith("hdr") -> Regex("^(?:hd|sd)(\\d{3,4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 720
                 t.startsWith("sd") && !t.startsWith("sdr") -> Regex("^(?:hd|sd)(\\d{3,4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 480
                 else -> Regex("(\\d{3,4})(?:[pi]|hd|fhd|uhd)").find(t)?.groupValues?.get(1)?.toIntOrNull()
