@@ -42,10 +42,15 @@ def json_loads_strict(t):
                 obj, _ = json.JSONDecoder(parse_constant=_reject_const).raw_decode(t.lstrip().replace("'", chr(34)))
                 return obj
             except Exception:
-                _u = re.sub(r'/\*.*?\*/', '', t, flags=re.S)
+                _qs = []
+                def _keep(m):
+                    _qs.append(m.group(0)); return chr(34)+chr(0)+str(len(_qs)-1)+chr(0)+chr(34)
+                _t = re.sub(r'"(?:\\.|[^"\\])*"', _keep, t)
+                _u = re.sub(r'/\*.*?\*/', '', _t, flags=re.S)
                 _u = re.sub(r'([{,;]\s*)([A-Za-z_][\w]*)(\s*[:=])', r'\1"\2"\3', _u)
                 _u = re.sub(r',\s*([}\]])', r'\1', _u.replace(';', ',').replace('=', ':'))
-                _u = re.sub(r':\s*([A-Za-z_][\w :/.\-@+]*?)(\s*[,}])', r': "\1"\2', _u)
+                _u = re.sub(r':\s*([A-Za-z_][\w :/.\-@+#%&?=]*?)(\s*[,}])', r': "\1"\2', _u)
+                _u = re.sub(chr(34)+chr(0)+r'(\d+)'+chr(0)+chr(34), lambda m: _qs[int(m.group(1))], _u)
                 obj, _ = json.JSONDecoder(parse_constant=_reject_const).raw_decode(_u.lstrip())
                 return obj
 
@@ -419,7 +424,7 @@ def data_of(root, allow_subject=True):
         _keys = ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons")
         for key in ("data", "subject"):
             val = root.get(key)
-            if isinstance(val, dict) and any(k in val and ktrim(java_str(val[k])) not in ("", "{}", "[]", "0", '[""]', "[{}]") for k in _keys):
+            if isinstance(val, dict) and any(k in val and ktrim(java_str(val[k])) not in ("", "{}", "[]", "0", '[""]', "[{}]", '[{"subjectId":""}]') for k in _keys):
                 return val
         for key in ("data", "subject"):
             val = root.get(key)

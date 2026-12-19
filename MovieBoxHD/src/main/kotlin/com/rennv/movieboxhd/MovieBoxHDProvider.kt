@@ -401,10 +401,34 @@ class MovieBoxHDProvider : MainAPI() {
         }
     }
 
+    private fun qualityOf(raw: String): Int =
+        raw.trim().take(200).split(',', ';', '|', ' ').mapNotNull { tok ->
+            val t = tok.trim().lowercase(Locale.ROOT)
+            when {
+                t == "4k" || t == "uhd" -> 2160
+                t == "8k" -> 4320
+                t == "fhd" -> 1080
+                t == "hd" -> 720
+                t == "sd" -> 480
+                else -> Regex("(\\d{3,4})p").find(t)?.groupValues?.get(1)?.toIntOrNull()
+                    ?: t.substringAfter("x").toIntOrNull()
+                    ?: t.toIntOrNull()
+            }?.takeIf { it in 1..4320 }
+        }.maxOrNull() ?: 0
+
     private fun pickData(root: JSONObject): JSONObject? {
         val usableKeys = listOf("subjectList", "subjects", "items", "results", "title", "name", "streams", "resourceDetectors", "dubs", "detailUrl", "movieItems", "extCaptions", "data", "list", "pager", "seasons")
-        return root.optJSONObject("data")?.takeIf { d -> usableKeys.any { d.has(it) && d.optString(it).isNotBlank() && d.optString(it) !in listOf("{}", "[]", "0", "[\"\"]", "[{}]", "[{\"subjectId\":\"\"}]") } }
+        val picked = root.optJSONObject("data")?.takeIf { d -> usableKeys.any { d.has(it) && d.optString(it).isNotBlank() && d.optString(it) !in listOf("{}", "[]", "0", "[\"\"]", "[{}]", "[{\"subjectId\":\"\"}]") } }
             ?: root.optJSONObject("subject") ?: root.optJSONObject("data")
+        root.optJSONObject("subject")?.let { subj ->
+            if (picked != null && subj !== picked) {
+                val ks = subj.keys()
+                while (ks.hasNext()) { val k = ks.next()
+                    if (!picked.has(k) || picked.optString(k).isBlank() || picked.optString(k) in listOf("{}", "[]", "0", "[{}]"))
+                        picked.put(k, subj.opt(k)) }
+            }
+        }
+        return picked
     }
 
     private suspend fun dataOf(pathWithQuery: String, method: String = "GET", body: String? = null): JSONObject? {
@@ -500,7 +524,7 @@ class MovieBoxHDProvider : MainAPI() {
                                     o.optJSONObject(key)?.optString("url")?.isNotBlank() == true
                             } == true ||
                             prev.optJSONArray(key)?.let { arr ->
-                                (0 until arr.length()).all { arr.optString(it).isBlank() }
+                                (0 until arr.length()).all { arr.optString(it).isBlank() || arr.optString(it) in listOf("{}", "{\"url\":\"\"}", "{\"subjectId\":\"\"}") }
                             } == true) &&
                             o.optString(key).isNotBlank() && o.optString(key) !in listOf("{}", "[]"))) {
                         prev.put(key, o.opt(key))
@@ -1158,11 +1182,10 @@ class MovieBoxHDProvider : MainAPI() {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
             val streams = ((play.optJSONArray("streams")?.objects() ?: emptyList()) +
                 (play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()))
-                .groupBy { listOf(it.optString("url"), it.optString("signCookie")) }
+                .groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
                 .values.map { group ->
                     val best = group.maxBy { st ->
-                        st.optString("resolutions").trim().take(200).split(",")
-                            .mapNotNull { it.trim().removeSuffix("p").removeSuffix("P").substringAfter("x").substringAfter("X").toIntOrNull()?.takeIf { q -> q in 1..4320 } }.maxOrNull() ?: 0
+                        qualityOf(st.optString("resolutions"))
                     }
                     val ids = group.map { it.optString("id") }.filter { it.isNotBlank() && it.length <= 200 }.distinct().take(3)
                     if ((best.optString("id").isBlank() || best.optString("id").length > 200) && ids.isNotEmpty())
@@ -1176,8 +1199,7 @@ class MovieBoxHDProvider : MainAPI() {
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) }
                 var sentFresh = false
                 if (link != null) {
-                    val quality = stream.optString("resolutions").trim().take(200)
-                        .split(",").mapNotNull { it.trim().removeSuffix("p").removeSuffix("P").substringAfter("x").substringAfter("X").toIntOrNull()?.takeIf { q -> q in 1..4320 } }.maxOrNull() ?: 0
+                    val quality = qualityOf(stream.optString("resolutions"))
                     val cookie = stream.optString("signCookie").takeIf { it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } } ?: ""
                     val fresh = streamCount < 30 && (if (cookie.isNotBlank()) seenSignedLinks.add(link to cookie)
                         else seenLinks.add(link))
@@ -1193,7 +1215,7 @@ class MovieBoxHDProvider : MainAPI() {
                 val alreadySent = link != null && (link in seenLinks || link in seenSignedUrls)
                 val captionWorthy = (sentFresh || alreadySent) && link != null
                 val captionIds = (listOf(streamId) + stream.optString("_altIds").split("\u0001")).filter { it.isNotBlank() }.distinct()
-                for (streamId in captionIds) {
+                if (link != null) for (streamId in captionIds) {
                 if (captionWorthy && captionBudget > 0 &&
                     seenSubs.size < 500 && captionScanned < 5000 &&
                     (sid to streamId) !in captionSeenAll &&
@@ -1313,16 +1335,14 @@ class MovieBoxHDProvider : MainAPI() {
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             var webCount = 0
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()
-                ?.groupBy { listOf(it.optString("url"), it.optString("signCookie")) }
-                ?.values?.map { g -> g.maxBy { st -> st.optString("resolutions").trim().take(200).split(",").mapNotNull { it.trim().removeSuffix("p").removeSuffix("P").substringAfter("x").substringAfter("X").toIntOrNull()?.takeIf { q -> q in 1..4320 } }.maxOrNull() ?: 0 } }
+                ?.groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
+                ?.values?.map { g -> g.maxBy { st -> qualityOf(st.optString("resolutions")) } }
                 ?.forEach { stream ->
                 if (webCount >= 30) return@forEach
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
                 // One file, one label: the highest listed resolution. Sending
                 // the same URL once per resolution only fakes quality choices.
-                val quality = stream.optString("resolutions").trim().take(200).split(",")
-                    .mapNotNull { it.trim().removeSuffix("p").removeSuffix("P").substringAfter("x").substringAfter("X").toIntOrNull()?.takeIf { q -> q in 1..4320 } }
-                    .maxOrNull() ?: 0
+                val quality = qualityOf(stream.optString("resolutions"))
                 // series H5 CDN needs movie-box.co Referer; api6 mobile CDN rejects it
                 val webCookieKey = stream.optString("signCookie").takeIf { it.isNotBlank() && it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } } ?: ""
                 if (if (webCookieKey.isNotBlank()) seenSignedLinks.add(link to webCookieKey) else seenLinks.add(link)) {
@@ -1363,7 +1383,7 @@ class MovieBoxHDProvider : MainAPI() {
             val direct = if (episode == 0 && detectorLinks < 2500) detector.optString("downloadUrl").takeIf { isPlayableUrl(it) } else null
             if (direct != null && detectorLinks < 2500 && seenLinks.add(direct)) {
                 detectorLinks++
-                callback(newVideoLink(direct, 0, dub = dubTag(id)))
+                callback(newVideoLink(direct, detector.optInt("resolution", 0).takeIf { it in 1..4320 } ?: 0, dub = dubTag(id)))
                 found = true
             }
         }
