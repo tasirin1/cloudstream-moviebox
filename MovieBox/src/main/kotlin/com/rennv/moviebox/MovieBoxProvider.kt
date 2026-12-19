@@ -372,11 +372,11 @@ class MovieBoxProvider : MainAPI() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                bootstrapFailedGen = gen
+                bootstrapFailedGen = identityGen
                 bootstrapFailedAt = System.currentTimeMillis()
                 throw e
             }
-            bootstrapTriedGen = gen
+            bootstrapTriedGen = identityGen
             synchronized(identityLock) {
                 if (bearerGen == identityGen) bearer else null
             }
@@ -586,8 +586,8 @@ class MovieBoxProvider : MainAPI() {
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7)
         val score = data.optString("imdbRatingValue").toDoubleOrNull()
             ?.takeIf { it in 0.0..10.0 }?.let { Score.from10(it.toString()) }
-        val actors = data.optJSONArray("staffList")?.objects()?.take(100)
-            ?.filter { it.optInt("staffType") == 1 }
+        val actors = data.optJSONArray("staffList")?.objects()
+            ?.filter { it.optInt("staffType") == 1 }?.take(100)
             ?.mapNotNull { staff ->
                 staff.optString("name").takeIf { it.isNotBlank() }?.let { n ->
                     ActorData(Actor(n, staff.optString("avatarUrl").takeIf { it.startsWith("http://") || it.startsWith("https://") }), roleString = staff.optString("character"))
