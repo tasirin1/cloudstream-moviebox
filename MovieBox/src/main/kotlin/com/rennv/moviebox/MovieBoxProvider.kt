@@ -927,7 +927,7 @@ class MovieBoxProvider : MainAPI() {
         if (!found) {
             val hasDetail = detail != null
             val detCount = detail?.optJSONArray("resourceDetectors")?.length() ?: 0
-            throw Exception("MovieBoxHD tidak ada link: id=$id se=$season ep=$episode detail=$hasDetail det=$detCount")
+            throw Exception("MovieBox tidak ada link: id=$id se=$season ep=$episode detail=$hasDetail det=$detCount")
         }
         return true
     }
