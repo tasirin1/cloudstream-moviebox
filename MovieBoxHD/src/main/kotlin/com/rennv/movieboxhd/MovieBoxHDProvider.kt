@@ -342,7 +342,8 @@ class MovieBoxHDProvider : MainAPI() {
         node.optJSONArray("results")?.objects()?.forEach { r ->
             r.optJSONArray("subjects")?.let { arr -> out += arr.objects() }
         }
-        return out
+        // The same subject can arrive under several alias fields.
+        return out.distinctBy { it.optString("subjectId").ifBlank { it.optString("title") } }
     }
 
     private fun JSONArray.objects(): List<JSONObject> =
@@ -389,7 +390,7 @@ class MovieBoxHDProvider : MainAPI() {
             headers = mapOf("User-Agent" to "Mozilla/5.0"),
         ).body?.string().orEmpty()
         JSONObject(text).optJSONObject("data")?.optJSONArray("movieItems")?.objects()?.mapNotNull { item ->
-            val rid = item.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val rid = item.optString("id").takeIf { it.isNotBlank() && it != id } ?: return@mapNotNull null
             val rname = item.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val st = item.optString("subjectType")
             val type = if (st.contains("serie", ignoreCase = true) || st.contains("tv", ignoreCase = true)) TvType.TvSeries else TvType.Movie
@@ -597,6 +598,8 @@ class MovieBoxHDProvider : MainAPI() {
         val season = parts.getOrNull(1)?.toIntOrNull() ?: 0
         val episode = parts.getOrNull(2)?.toIntOrNull() ?: 0
         var found = false
+        val seenLinks = mutableSetOf<String>()
+        val seenSubs = mutableSetOf<String>()
         // sid -> dub language name, so stream links say which audio they carry.
         val dubLabels = mutableMapOf<String, String>()
         fun dubTag(sid: String) = dubLabels[sid]?.let { " ($it)" } ?: ""
@@ -608,9 +611,11 @@ class MovieBoxHDProvider : MainAPI() {
             streams.forEach { stream ->
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
                 val quality = stream.optString("resolutions")
-                    .split(",").firstOrNull()?.trim()?.toIntOrNull() ?: 0
-                callback(newSignedStream(link, quality, stream.optString("signCookie"), dubTag(sid)))
-                found = true
+                    .split(",").mapNotNull { it.trim().toIntOrNull() }.maxOrNull() ?: 0
+                if (seenLinks.add(link)) {
+                    callback(newSignedStream(link, quality, stream.optString("signCookie"), dubTag(sid)))
+                    found = true
+                }
                 val streamId = stream.optString("id")
                 if (streamId.isNotBlank()) {
                     (dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=$sid&streamId=$streamId")
@@ -619,7 +624,7 @@ class MovieBoxHDProvider : MainAPI() {
                             ?.optJSONArray("extCaptions")?.objects()
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=$sid&resourceId=$streamId&episode=$ep")
                             ?.optJSONArray("extCaptions")?.objects()
-                        ?: emptyList()).forEach { captionCallback(it, subtitleCallback) }
+                        ?: emptyList()).forEach { captionCallback(it, subtitleCallback, seenSubs) }
                 }
             }
         }
@@ -631,12 +636,16 @@ class MovieBoxHDProvider : MainAPI() {
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()?.forEach { stream ->
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
-                stream.optString("resolutions").split(",")
+                // One file, one label: the highest listed resolution. Sending
+                // the same URL once per resolution only fakes quality choices.
+                val quality = stream.optString("resolutions").split(",")
                     .mapNotNull { it.trim().toIntOrNull()?.takeIf { q -> q > 0 } }
-                    .ifEmpty { listOf(0) }
-                    // series H5 CDN needs movie-box.co Referer; api6 mobile CDN rejects it
-                    .forEach { q -> callback(newVideoLink(link, q, mapOf("Referer" to "$WEB_HOST/"), dubTag(id))) }
-                found = true
+                    .maxOrNull() ?: 0
+                // series H5 CDN needs movie-box.co Referer; api6 mobile CDN rejects it
+                if (seenLinks.add(link)) {
+                    callback(newVideoLink(link, quality, mapOf("Referer" to "$WEB_HOST/"), dubTag(id)))
+                    found = true
+                }
             }
         }
 
@@ -651,13 +660,15 @@ class MovieBoxHDProvider : MainAPI() {
                 if (episode > 0 && resSeason != 0 && resSeason != season) return@forEach
                 val link = res.optString("resourceLink").takeIf { isPlayableUrl(it) }
                     ?: res.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
-                callback(newVideoLink(link, res.optInt("resolution", detector.optInt("resolution", 0)), dub = dubTag(id)))
-                found = true
+                if (seenLinks.add(link)) {
+                    callback(newVideoLink(link, res.optInt("resolution", detector.optInt("resolution", 0)), dub = dubTag(id)))
+                    found = true
+                }
             }
             // No episode info on downloadUrl: only trust it for movies,
             // otherwise it can be a different episode's file.
             val direct = if (episode == 0) detector.optString("downloadUrl").takeIf { isPlayableUrl(it) } else null
-            if (direct != null) {
+            if (direct != null && seenLinks.add(direct)) {
                 callback(newVideoLink(direct, 0, dub = dubTag(id)))
                 found = true
             }
@@ -685,9 +696,11 @@ class MovieBoxHDProvider : MainAPI() {
             chosen.forEach { item ->
                 val link = item.optString("resourceLink").takeIf { isPlayableUrl(it) }
                     ?: item.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
-                callback(newVideoLink(link, item.optInt("resolution", 0), dub = dubTag(sid)))
-                found = true
-                item.optJSONArray("extCaptions")?.objects()?.forEach { captionCallback(it, subtitleCallback) }
+                if (seenLinks.add(link)) {
+                    callback(newVideoLink(link, item.optInt("resolution", 0), dub = dubTag(sid)))
+                    found = true
+                }
+                item.optJSONArray("extCaptions")?.objects()?.forEach { captionCallback(it, subtitleCallback, seenSubs) }
             }
         }
 
@@ -704,8 +717,13 @@ class MovieBoxHDProvider : MainAPI() {
         return true
     }
 
-    private suspend fun captionCallback(caption: JSONObject, subtitleCallback: (SubtitleFile) -> Unit) {
+    private suspend fun captionCallback(
+        caption: JSONObject,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        seenSubs: MutableSet<String> = mutableSetOf(),
+    ) {
         val url = caption.optString("url").takeIf { it.startsWith("http") } ?: return
+        if (!seenSubs.add(url)) return
         val lang = caption.optString("language")
             .ifBlank { caption.optString("lanName") }
             .ifBlank { caption.optString("lan") }
