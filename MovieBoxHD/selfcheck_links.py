@@ -48,7 +48,7 @@ def json_loads_strict(t):
                 return obj
             except Exception:
                 _u = re.sub(r'([{,]\s*)([A-Za-z_][\w]*)(\s*:)', r'\1"\2"\3', t)
-                _u = re.sub(r':\s*([A-Za-z_][\w ]*?)(\s*[,}])', r': "\1"\2', _u)
+                _u = re.sub(r':\s*([A-Za-z_][\w :/.\-]*?)(\s*[,}])', r': "\1"\2', _u)
                 obj, _ = json.JSONDecoder(parse_constant=_reject_const).raw_decode(_u.lstrip())
                 return obj
 
