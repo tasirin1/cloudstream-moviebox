@@ -260,7 +260,7 @@ def web_play(sid, se, ep):
     # Same extraction as the provider: strip trailing slash, last segment,
     # drop any query suffix.
     raw_dp = detail.get("detailUrl")
-    dp = raw_dp.rstrip("/").split("/")[-1].split("?")[0].split("#")[0] if isinstance(raw_dp, str) else ''
+    dp = raw_dp.split("?")[0].split("#")[0].rstrip("/").split("/")[-1] if isinstance(raw_dp, str) else ""
     check(dp, "detailPath empty after extraction")
     q = urllib.parse.urlencode({
         "subjectId": sid, "se": se, "ep": ep, "detailPath": dp, "streamSignType": 1,
