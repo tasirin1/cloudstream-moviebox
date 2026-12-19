@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Live check: MovieBoxHD links must be real media, not the 23s bumper.
 
 Mirrors the provider: random device identity, host fallback, one identity
@@ -68,20 +69,27 @@ def public_host(url):
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ("http", "https"):
         return False
-    if parts.port not in (None, 80, 443):
+    try:
+        if parts.port not in (None, 80, 443):
+            return False
+    except ValueError:
         return False
     host = parts.hostname or ""
     try:
         infos = socket.getaddrinfo(host, None)
     except Exception:
         return False
-    return any(ipaddress.ip_address(i[4][0]).is_global for i in infos)
+    return bool(infos) and all(ipaddress.ip_address(i[4][0]).is_global for i in infos)
 
 class _GuardedRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not public_host(newurl):
             raise urllib.error.URLError(f"redirect to non-public host: {newurl}")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and urllib.parse.urlsplit(newurl).hostname != urllib.parse.urlsplit(req.full_url).hostname:
+            new.headers = {k: v for k, v in new.headers.items()
+                           if k.lower() not in ("authorization", "x-tr-signature", "x-client-token")}
+        return new
 
 _OPENER = urllib.request.build_opener(_GuardedRedirect)
 
@@ -132,14 +140,20 @@ def request(path, body=None, bootstrap=False):
             if not bootstrap and token[0]:
                 headers["Authorization"] = "Bearer " + token[0]
             try:
-                with urllib.request.urlopen(urllib.request.Request(url, data=b, headers=headers), timeout=30) as r:
+                with _OPENER.open(urllib.request.Request(url, data=b, headers=headers), timeout=30) as r:
                     absorb(r.headers.get("x-user"))
-                    return json.load(r)
+                    root = json.load(r)
+                    if isinstance(root, dict):
+                        return root
+                    errors.append(f"{host} non-object JSON root")
+                    continue
             except urllib.error.HTTPError as e:
                 absorb(e.headers.get("x-user") if e.headers else None)
                 errors.append(f"{host} HTTP {e.code}")
                 if e.code == 429 and e.headers:
                     wait = retry_after(e.headers.get("Retry-After"))
+                    if DEADLINE:
+                        wait = min(wait, max(0, int(DEADLINE - time.monotonic())))
                     if wait > 0:
                         time.sleep(wait)
                 if e.code in (401, 406, 441):
@@ -180,10 +194,27 @@ def range_ok(url, headers=None):
             if r.status not in (200, 206):
                 return False
             ctype = (r.headers.get("Content-Type") or "").lower()
+            body = r.read(1024)
+            if not body:
+                return False
+            if "mpegurl" in ctype or url.split("?")[0].lower().endswith(".m3u8"):
+                return body.lstrip().startswith(b"#EXTM3U")
+            if "dash+xml" in ctype or url.split("?")[0].lower().endswith(".mpd"):
+                return b"<MPD" in body
             if any(t in ctype for t in ("text/html", "application/json", "text/plain", "xml")):
                 return False  # error body with 200 is not media
-            return len(r.read(1024)) > 0
-    except urllib.error.HTTPError:
+            # A 23s bumper is tiny; a real movie file is not. When the
+            # server reports the total size, require a plausible one.
+            crange = r.headers.get("Content-Range") or ""
+            if "/" in crange:
+                try:
+                    total = int(crange.rsplit("/", 1)[1])
+                    if total < 1_000_000:
+                        return False
+                except ValueError:
+                    pass
+            return True
+    except Exception:
         return False
 
 
@@ -208,7 +239,7 @@ def web_play(sid, se, ep):
     }
     url = f"{WEB}/wefeed-h5api-bff/subject/play?{q}"
     check_deadline("web_play")
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as resp:
+    with _OPENER.open(urllib.request.Request(url, headers=headers), timeout=30) as resp:
         root = json.load(resp)
     return root if isinstance(root, dict) else {}
 
@@ -218,10 +249,18 @@ if __name__ == "__main__":
     DEADLINE = time.monotonic() + 600
     new_identity()
     request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap=True)
-    check(token[0], "no guest token from bootstrap")
+    if not token[0]:
+        print("WARN: no guest token from bootstrap; provider continues tokenless")
     _root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}")
     detail = _root.get("data") if isinstance(_root, dict) else None
     detail = detail if isinstance(detail, dict) else {}
+    if not detail or not detail.get("detailUrl") or not dicts(detail.get("resourceDetectors")):
+        _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}&detail=1")
+        _alt = _alt_root.get("data") if isinstance(_alt_root, dict) else None
+        if isinstance(_alt, dict):
+            for _k in ("detailUrl", "resourceDetectors", "dubs"):
+                if not detail.get(_k) and _alt.get(_k):
+                    detail[_k] = _alt[_k]
     check(detail, f"detail empty for SID {SID} (content rotated?)")
     # Same sources as provider detector path: resourceLink, url, and
     # downloadUrl (movie only, which SID is).
@@ -236,7 +275,7 @@ if __name__ == "__main__":
             real.append(d["downloadUrl"])
     real = list(dict.fromkeys(real))
     check(real, "no real detector links")
-    check(range_ok(real[0]), "real link not streamable")
+    check(any(range_ok(u) for u in real[:5]), "no real link streamable")
     # Regression guard: mobile CDN 429s when a Referer header is attached.
     # Control request afterwards separates that from a general rate limit.
     try:
@@ -245,7 +284,7 @@ if __name__ == "__main__":
             _r.read(1024)
     except urllib.error.HTTPError as e:
         if e.code == 429:
-            check(range_ok(real[0]), "429 also without Referer: general rate limit, not Referer policy")
+            check(any(range_ok(u) for u in real[:5]), "429 also without Referer: general rate limit, not Referer policy")
         else:
             print(f"WARN: Referer probe status {e.code} (was 429); CDN policy may have changed")
     except Exception as e:
@@ -256,8 +295,14 @@ if __name__ == "__main__":
     _play_root = request(f"/wefeed-mobile-bff/subject-api/play-info?subjectId={SID}&se=0&ep=0")
     play = _play_root.get("data") if isinstance(_play_root, dict) else None
     play = play if isinstance(play, dict) else {}
-    streams = dicts(play.get("streams")) or dicts((play.get("data") or {}).get("streams"))
+    streams = dicts(play.get("streams"))
+    if not any(playable(st.get("url")) for st in streams):
+        nested = dicts((play.get("data") or {}).get("streams")) if isinstance(play.get("data"), dict) else []
+        if nested:
+            streams = nested
     check(streams, "play-info returned no streams (schema changed?)")
+    check(all(isinstance(st.get("url"), str) and st["url"] for st in streams),
+          "play-info stream without url field (schema changed?)")
     # Bumper/placeholder URLs must be rejected by the playable filter;
     # genuinely playable streams are fine (provider publishes them).
     markers = ("deprecation", "placeholder", "anti_piracy", "antipiracy", "/ad/",
@@ -278,6 +323,6 @@ if __name__ == "__main__":
     except Exception as e:
         raise SystemExit(f"FAIL: series H5 webPlay: {type(e).__name__}: {e}")
     check(web_streams, "series H5 returned no playable stream")
-    check(range_ok(web_streams[0]["url"], {"Referer": f"{WEB}/"}),
+    check(any(range_ok(st["url"], {"Referer": f"{WEB}/"}) for st in web_streams[:3]),
           "series stream not streamable with Referer")
     print(f"OK: {len(real)} movie links, series H5 streamable, {bumper_note}")

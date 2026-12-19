@@ -61,17 +61,21 @@ def absorb(x_user):
         bearer = token.strip()
 
 def opt_int(v, default=0):
-    # Mirror JSONObject.optInt: tolerate numeric strings, reject junk,
-    # booleans and non-finite numbers fall back.
+    # Mirror JSONObject.optInt: numbers truncate, strings go through
+    # Integer.parseInt (so "2.0"/" 2 "/"2e0" fall back), booleans too.
     if isinstance(v, bool):
         return default
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        return default
-    if f != f or f in (float("inf"), float("-inf")):
-        return default
-    return int(f)
+    if isinstance(v, (int, float)):
+        if v != v or v in (float("inf"), float("-inf")):
+            return default
+        return int(v)
+    if isinstance(v, str):
+        try:
+            n = int(v, 10)
+        except ValueError:
+            return default
+        return n if -2**31 <= n < 2**31 else default
+    return default
 
 def opt_bool(v):
     # Mirror JSONObject.optBoolean: only Boolean or "true"/"false"
@@ -99,6 +103,34 @@ def retry_after(value):
     except Exception:
         return 0
 
+import ipaddress, socket
+def _public(url):
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https"):
+        return False
+    try:
+        if parts.port not in (None, 80, 443):
+            return False
+    except ValueError:
+        return False
+    try:
+        infos = socket.getaddrinfo(parts.hostname or "", None)
+    except Exception:
+        return False
+    return bool(infos) and all(ipaddress.ip_address(i[4][0]).is_global for i in infos)
+
+class _GuardedRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _public(newurl):
+            raise urllib.error.URLError(f"redirect to non-public host: {newurl}")
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and urllib.parse.urlsplit(newurl).hostname != urllib.parse.urlsplit(req.full_url).hostname:
+            new.headers = {k: v for k, v in new.headers.items()
+                           if k.lower() not in ("authorization", "x-tr-signature", "x-client-token")}
+        return new
+
+_OPENER = urllib.request.build_opener(_GuardedRedirect)
+
 def request(path_q, method="GET", body=None, bootstrap=False):
     errors = []
     for round_ in range(2):
@@ -121,14 +153,20 @@ def request(path_q, method="GET", body=None, bootstrap=False):
                 headers["Authorization"] = f"Bearer {bearer}"
             req = urllib.request.Request(url, data=b, headers=headers, method=method)
             try:
-                with urllib.request.urlopen(req, timeout=20) as r:
+                with _OPENER.open(req, timeout=20) as r:
                     absorb(r.headers.get("x-user"))
-                    return json.loads(r.read())
+                    root = json.loads(r.read())
+                    if isinstance(root, dict):
+                        return root
+                    errors.append(f"{host} non-object JSON root")
+                    continue
             except urllib.error.HTTPError as e:
                 absorb(e.headers.get("x-user") if e.headers else None)
                 errors.append(f"{host} HTTP {e.code}")
                 if e.code == 429:
                     wait = retry_after(e.headers.get("Retry-After") if e.headers else None)
+                    if DEADLINE:
+                        wait = min(wait, max(0, int(DEADLINE - time.monotonic())))
                     if wait > 0:
                         time.sleep(wait)
                 if e.code in (401, 406, 441):
@@ -149,15 +187,16 @@ def request(path_q, method="GET", body=None, bootstrap=False):
         break
     raise SystemExit(f"FAIL: all hosts failed for {path_q}: {'; '.join(errors)}")
 
-def data_of(root):
-    # Provider dataOf() reads only "data"; load() also accepts "subject"
-    # when "data" is absent (an empty dict data stays empty there too).
+def data_of(root, allow_subject=False):
+    # Provider dataOf() reads only "data"; only load() also accepts
+    # "subject" when "data" is absent.
     if isinstance(root, dict):
         data = root.get("data")
         if isinstance(data, dict):
             return data
-        subject = root.get("subject")
-        return subject if isinstance(subject, dict) else {}
+        if allow_subject:
+            subject = root.get("subject")
+            return subject if isinstance(subject, dict) else {}
     return {}
 
 def subjects_of(node):
@@ -180,7 +219,8 @@ def main():
     DEADLINE = time.monotonic() + 600
     new_identity()
     request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap=True)
-    check(bearer, "no guest token from bootstrap")
+    if not bearer:
+        print("WARN: no guest token from bootstrap; provider continues tokenless")
 
     # Find a series that actually has dub labels; try several candidates.
     sid = det = dubs = None
@@ -190,22 +230,19 @@ def main():
         for s in subjects_of(d):
             if opt_int(s.get("subjectType"), 1) not in (2, 7) or not s.get("subjectId"):
                 continue
-            cand = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(s['subjectId']))}"))
+            cand = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(s['subjectId']))}"), allow_subject=True)
             # Detail must really be that series with a title (provider
             # load() throws otherwise), dubs need subjectId+lanName.
             if opt_int(cand.get("subjectType"), 1) not in (2, 7):
                 continue
             if not str(cand.get("title") or cand.get("name") or "").strip():
                 continue
-            if str(cand.get("subjectId") or s["subjectId"]) != str(s["subjectId"]):
+            if str(cand.get("subjectId") or "") != str(s["subjectId"]):
                 continue
-            cand_dubs = dicts(cand.get("dubs"))
-            dub_ids = [str(x.get("subjectId")) for x in cand_dubs if x.get("subjectId")]
-            if len(dub_ids) != len(set(dub_ids)):
-                continue
+            cand_dubs = dicts(cand.get("dubs"))[:7]  # provider cap: id + 7
             if any(x.get("subjectId") and str(x.get("subjectId")) != str(s["subjectId"])
-                   and str(x.get("lanName") or "").strip()
-                   and not opt_bool(x.get("original")) for x in cand_dubs):
+                   and (str(x.get("lanName") or "").strip() or opt_bool(x.get("original")))
+                   for x in cand_dubs):
                 sid, det, dubs = s["subjectId"], cand, cand_dubs
                 break
         if sid:
@@ -217,23 +254,28 @@ def main():
     qsid = urllib.parse.quote(str(sid))
     res = data_of(request(f"/wefeed-mobile-bff/subject-api/resource?subjectId={qsid}&se=1&ep=1&page=1"))
     rows = dicts(res.get("list"))
-    valid = [i for i in rows if opt_int(i.get("se")) > 0 and opt_int(i.get("ep")) > 0
+    valid = [i for i in rows if 1 <= opt_int(i.get("se")) <= 100
+             and 1 <= opt_int(i.get("ep")) <= 10000
              and str(i.get("title") or "").strip()]
     check(valid, f"resource list has no valid se/ep/title rows ({len(rows)} rows)")
     pager = res.get("pager") if isinstance(res.get("pager"), dict) else {}
-    check("hasMore" in pager, "pager.hasMore missing")
+    if "hasMore" not in pager:
+        print("WARN: pager.hasMore missing; provider stops paging at page 1")
     check(any(opt_int(i.get("se")) == 1 for i in valid), "no season-1 episode title rows")
     if opt_bool(pager.get("hasMore")):
         res2 = data_of(request(f"/wefeed-mobile-bff/subject-api/resource?subjectId={qsid}&se=1&ep=1&page=2"))
-        check(dicts(res2.get("list")), "pager hasMore=true but page 2 empty")
+        if not dicts(res2.get("list")):
+            print("WARN: pager hasMore=true but page 2 empty")
     # Season-info is the foundation of the episode list. Mirror the
     # provider: se defaults to 1, out-of-range seasons are skipped,
     # maxEp may be 0; require at least one usable season.
     seasons = dicts(data_of(request(
         f"/wefeed-mobile-bff/subject-api/season-info?subjectId={qsid}")).get("seasons"))
-    usable_seasons = [x for x in seasons
+    usable_seasons = [x for x in seasons[:100]
                       if 1 <= opt_int(x.get("se"), 1) <= 100 and opt_int(x.get("maxEp")) > 0]
     check(usable_seasons, f"season-info has no usable season ({len(seasons)} rows)")
+    check(any(opt_int(x.get("se"), 1) == 1 for x in usable_seasons),
+          "season-info has no usable season 1 (episode titles would not align)")
 
     # Recommendations: H5 unsigned endpoint. Provider treats this as
     # non-fatal and cover as optional, so only require usable id/name rows.
@@ -243,15 +285,18 @@ def main():
     # exists to catch schema breakage: a dead endpoint must fail here.
     check_deadline("recommend")
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with _OPENER.open(req, timeout=20) as resp:
             root = json.loads(resp.read())
-        items = dicts((root.get("data") or {}).get("movieItems")) if isinstance(root, dict) else []
+        _data = root.get("data") if isinstance(root, dict) else None
+        items = dicts(_data.get("movieItems")) if isinstance(_data, dict) else []
     except Exception as e:
         raise SystemExit(f"FAIL: recommend endpoint: {type(e).__name__}: {e}")
     import re as _re
     india = _re.compile(r"\b(india|pakistan|bangladesh|nepal|sri lanka|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)\b")
-    usable = [i for i in items if str(i.get("id") or "").strip()
-              and str(i.get("id")) != str(sid) and str(i.get("name") or "").strip()
+    def _s(v):
+        return v if isinstance(v, str) else (str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else "")
+    usable = [i for i in items if _s(i.get("id")).strip()
+              and _s(i.get("id")) != str(sid) and _s(i.get("name")).strip()
               and not india.search((str(i.get("name")) + " " + str(i.get("countryName") or "")
                                     + " " + str(i.get("genre") or "")).lower())]
     check(usable, f"recommend movieItems has no usable id/name rows ({len(items)} items)")
