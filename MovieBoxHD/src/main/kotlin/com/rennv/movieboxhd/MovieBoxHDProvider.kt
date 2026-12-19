@@ -269,7 +269,8 @@ class MovieBoxHDProvider : MainAPI() {
                 lastError = "HTTP ${response.code}: ${(response.body?.string() ?: "").take(200)}"
                 // 406 = device soft-ban, 401/441 = token rejected: rotate and retry once.
                 if (response.code in listOf(401, 406, 441)) { banHit = true; break }
-                if (response.code !in listOf(403, 407, 429, 500, 502, 503, 504)) break
+                // Any other failure may be host-specific (regional 404,
+                // lagging replica): fall through to the next host.
             }
             if (round == 0 && banHit) {
                 // Also when this call IS the bootstrap: rotate and retry the
@@ -351,7 +352,11 @@ class MovieBoxHDProvider : MainAPI() {
                 "x-source" to "",
             ))
         } catch (e: CancellationException) { throw e } catch (_: Exception) { return null }
-        if (response.code != 200) return null
+        if (response.code != 200) {
+            // Close the body so the connection returns to the pool.
+            try { response.body?.close() } catch (_: Exception) { }
+            return null
+        }
         return try { JSONObject(response.body?.string().orEmpty()).optJSONObject("data") }
         catch (_: Exception) { null }
     }
@@ -379,15 +384,18 @@ class MovieBoxHDProvider : MainAPI() {
         "france", "germany", "spain", "italy", "ireland", "sweden", "norway", "denmark", "netherlands", "belgium", "austria", "switzerland", "poland", "portugal", "finland", "greece", "czech", "romania", "hungary", "iceland", "russia", "ukraine"
     )
 
+    private val indiaRegex = Regex(
+        "\\b(india|pakistan|bangladesh|nepal|sri lanka|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)\\b"
+    )
+
     private fun JSONObject.allowedContent(strictWestern: Boolean = false): Boolean {
         val title = optString("title").ifBlank { optString("name") }.trim()
         if (title.isBlank()) return false
         val country = optString("countryName").trim().lowercase(Locale.ROOT)
         val genre = optString("genre").lowercase(Locale.ROOT)
         val hay = "$title $country $genre".lowercase(Locale.ROOT)
-        val indiaJunk = listOf("india","pakistan","bangladesh","nepal","sri lanka","bollywood","hindi","tamil","telugu","malayalam","kannada","punjabi","bhojpuri","marathi","gujarati")
         // Whole words only: "indiana jones" must not match "india".
-        if (indiaJunk.any { Regex("\\b" + Regex.escape(it) + "\\b").containsMatchIn(hay) }) return false
+        if (indiaRegex.containsMatchIn(hay)) return false
         if (strictWestern && country.isBlank()) return false
         if (country.isBlank()) return true // keep unknowns, only block india signals above
         if (strictWestern) return westernCountries.any {
@@ -402,7 +410,7 @@ class MovieBoxHDProvider : MainAPI() {
         if (filterContent && !allowedContent(strictWestern)) return null
         val type = if (optInt("subjectType", 1) in listOf(2, 7)) TvType.TvSeries else TvType.Movie
         if (onlyType != null && type != onlyType) return null
-        val cover = optJSONObject("cover")?.optString("url")?.takeIf { it.startsWith("http") }
+        val cover = optJSONObject("cover")?.optString("url")?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         val year = optString("releaseDate").take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
         return if (type == TvType.TvSeries) newTvSeriesSearchResponse(title, "$id|0|0", type) {
             posterUrl = cover
@@ -430,7 +438,7 @@ class MovieBoxHDProvider : MainAPI() {
             if (!probe.allowedContent()) return@mapNotNull null
             val st = item.optString("subjectType")
             val type = if (st.contains("serie", ignoreCase = true) || st.contains("tv", ignoreCase = true)) TvType.TvSeries else TvType.Movie
-            val poster = item.optString("cover").takeIf { it.startsWith("http") }
+            val poster = item.optString("cover").takeIf { it.startsWith("http://") || it.startsWith("https://") }
             val ryear = Regex("\\b(19|20)\\d{2}\\b").find(item.optString("tag"))?.value?.toIntOrNull()
                 ?.takeIf { it in 1900..2100 }
             if (type == TvType.TvSeries) newTvSeriesSearchResponse(rname, "$rid|0|0", type) {
@@ -507,7 +515,7 @@ class MovieBoxHDProvider : MainAPI() {
         val releaseDate = data.optString("releaseDate")
         val year = releaseDate.take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
         val tags = data.optString("genre").split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { it.startsWith("http") }
+        val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7)
         val score = data.optString("imdbRatingValue").toDoubleOrNull()
             ?.takeIf { it in 0.0..10.0 }?.let { Score.from10(it.toString()) }
@@ -515,7 +523,7 @@ class MovieBoxHDProvider : MainAPI() {
             ?.filter { it.optInt("staffType") == 1 }
             ?.mapNotNull { staff ->
                 staff.optString("name").takeIf { it.isNotBlank() }?.let { n ->
-                    ActorData(Actor(n, staff.optString("avatarUrl").takeIf { it.startsWith("http") }), roleString = staff.optString("character"))
+                    ActorData(Actor(n, staff.optString("avatarUrl").takeIf { it.startsWith("http://") || it.startsWith("https://") }), roleString = staff.optString("character"))
                 }
             }?.distinctBy { it.actor.name } ?: emptyList()
         val recommendations = fetchRecommendations(id)
@@ -636,18 +644,19 @@ class MovieBoxHDProvider : MainAPI() {
         Regex("^(\\d+):(\\d{1,2})(?::(\\d{1,2}))?$").find(value.trim())?.let { m ->
             val a = m.groupValues[1].toIntOrNull() ?: return null
             val b = m.groupValues[2].toIntOrNull() ?: return null
-            return if (m.groupValues[3].isNotEmpty()) a * 60 + b else a
+            val total = if (m.groupValues[3].isNotEmpty()) a.toLong() * 60 + b else a.toLong()
+            return total.takeIf { it in 0..100000 }?.toInt()
         }
-        Regex("(\\d+)h").find(value)?.let { hours ->
-            val h = hours.groupValues[1].toIntOrNull() ?: return null
-            val minutes = Regex("(\\d+)m").find(value)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            return h * 60 + minutes
+        Regex("(\\d+)\\s*h", RegexOption.IGNORE_CASE).find(value)?.let { hours ->
+            val h = hours.groupValues[1].toLongOrNull() ?: return null
+            val minutes = Regex("(\\d+)\\s*m", RegexOption.IGNORE_CASE).find(value)?.groupValues?.get(1)?.toLongOrNull() ?: 0
+            return (h * 60 + minutes).takeIf { it in 0..100000 }?.toInt()
         }
         return Regex("(\\d+)").find(value)?.groupValues?.get(1)?.toIntOrNull()
     }
 
     private fun isPlayableUrl(url: String): Boolean {
-        if (!url.startsWith("http")) return false
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return false
         val u = url.lowercase(Locale.ROOT)
         // ponytail: drop known placeholder/ad clips; extend if log shows other markers
         return !u.contains("deprecation") && !u.contains("placeholder") && !u.contains("anti_piracy") && !u.contains("antipiracy") && !u.contains("/ad/") &&
@@ -753,7 +762,11 @@ class MovieBoxHDProvider : MainAPI() {
             val sid = dub.optString("subjectId")
             if (sid.isNotBlank()) {
                 resourceSids += sid
-                if (!dub.optBoolean("original")) {
+                if (dub.optBoolean("original")) {
+                    // Label the main id too, so its links are not the
+                    // only unlabelled ones next to labelled dubs.
+                    dubLabels[sid] = dub.optString("lanName").takeIf { it.isNotBlank() } ?: "Original"
+                } else {
                     dub.optString("lanName").takeIf { it.isNotBlank() }?.let { dubLabels[sid] = it }
                 }
             }
@@ -789,7 +802,7 @@ class MovieBoxHDProvider : MainAPI() {
         if (!found) {
             val hasDetail = detail != null
             val detCount = detail?.optJSONArray("resourceDetectors")?.length() ?: 0
-            throw Exception("HD no links: id=$id se=$season ep=$episode detail=$hasDetail det=$detCount sids=${resourceSids.joinToString(",")}")
+            throw Exception("HD no links: id=$id se=$season ep=$episode detail=$hasDetail det=$detCount")
         }
         return true
     }
@@ -799,7 +812,7 @@ class MovieBoxHDProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         seenSubs: MutableSet<String> = mutableSetOf(),
     ) {
-        val url = caption.optString("url").takeIf { it.startsWith("http") } ?: return
+        val url = caption.optString("url").takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return
         if (!seenSubs.add(url)) return
         val lang = caption.optString("language")
             .ifBlank { caption.optString("lanName") }
@@ -812,7 +825,9 @@ class MovieBoxHDProvider : MainAPI() {
         source = name,
         name = "$name ${if (quality > 0) "${quality}p" else "auto"}$dub",
         url = url,
-        type = ExtractorLinkType.VIDEO,
+        type = if (url.contains(".mpd")) ExtractorLinkType.DASH
+        else if (url.contains(".m3u8")) ExtractorLinkType.M3U8
+        else ExtractorLinkType.VIDEO,
     ) {
         // api6 CDN 429s with Referer; H5 series CDN requires movie-box.co Referer.
         this.quality = if (quality > 0) quality else Qualities.Unknown.value
