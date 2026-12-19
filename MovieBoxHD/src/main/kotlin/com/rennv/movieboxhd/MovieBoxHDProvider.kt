@@ -128,6 +128,13 @@ class MovieBoxHDProvider : MainAPI() {
     override var lang = "id"
     override val hasMainPage = true
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
+    // BFF soft-bans parallel bursts; rows one after another instead.
+    override var sequentialMainPage = true
+    // Links need Referer/Cookie headers a Chromecast cannot send.
+    override val hasChromecastSupport = false
+    // mainUrl is never used for requests (HOSTS/WEB_HOST are fixed),
+    // so the clone-site override would only mislead.
+    override var canBeOverridden = false
 
     override val mainPage = mainPageOf(
         "ranking:4809349160627587984" to "Trending",
@@ -360,8 +367,8 @@ class MovieBoxHDProvider : MainAPI() {
         node.optJSONArray("results")?.objects()?.forEach { r ->
             r.optJSONArray("subjects")?.let { arr -> out += arr.objects() }
         }
-        // The same subject can arrive under several alias fields.
-        return out.distinctBy { it.optString("subjectId").ifBlank { it.optString("title") } }
+        // Raw on purpose: hasNext needs the true page size before dedup.
+        return out
     }
 
     private fun JSONArray.objects(): List<JSONObject> =
@@ -381,6 +388,7 @@ class MovieBoxHDProvider : MainAPI() {
         val indiaJunk = listOf("india","pakistan","bangladesh","nepal","sri lanka","bollywood","hindi","tamil","telugu","malayalam","kannada","punjabi","bhojpuri","marathi","gujarati")
         // Whole words only: "indiana jones" must not match "india".
         if (indiaJunk.any { Regex("\\b" + Regex.escape(it) + "\\b").containsMatchIn(hay) }) return false
+        if (strictWestern && country.isBlank()) return false
         if (country.isBlank()) return true // keep unknowns, only block india signals above
         if (strictWestern) return westernCountries.any {
             country == it || Regex("\\b" + Regex.escape(it) + "\\b").containsMatchIn(country)
@@ -411,13 +419,20 @@ class MovieBoxHDProvider : MainAPI() {
             "https://h5-api.aoneroom.com/wefeed-h5api-bff/subject/recommend?subjectId=${Uri.encode(id)}",
             headers = mapOf("User-Agent" to "Mozilla/5.0"),
         ).body?.string().orEmpty()
+        val seenRec = mutableSetOf<String>()
         JSONObject(text).optJSONObject("data")?.optJSONArray("movieItems")?.objects()?.mapNotNull { item ->
-            val rid = item.optString("id").takeIf { it.isNotBlank() && it != id } ?: return@mapNotNull null
-            val rname = item.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val rid = item.optString("id").takeIf { it.isNotBlank() && it != id && seenRec.add(it) } ?: return@mapNotNull null
+            val rname = item.optString("name").trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            // Recommendations obey the same content filter as home/search.
+            val probe = JSONObject().put("title", rname)
+                .put("countryName", item.optString("countryName"))
+                .put("genre", item.optString("genre"))
+            if (!probe.allowedContent()) return@mapNotNull null
             val st = item.optString("subjectType")
             val type = if (st.contains("serie", ignoreCase = true) || st.contains("tv", ignoreCase = true)) TvType.TvSeries else TvType.Movie
             val poster = item.optString("cover").takeIf { it.startsWith("http") }
-            val ryear = Regex("\\d{4}").find(item.optString("tag"))?.value?.toIntOrNull()
+            val ryear = Regex("\\b(19|20)\\d{2}\\b").find(item.optString("tag"))?.value?.toIntOrNull()
+                ?.takeIf { it in 1900..2100 }
             if (type == TvType.TvSeries) newTvSeriesSearchResponse(rname, "$rid|0|0", type) {
                 this.posterUrl = poster
                 this.year = ryear
@@ -459,6 +474,7 @@ class MovieBoxHDProvider : MainAPI() {
         }
         val sorted = if (kind == "list") raw.sortedByDescending { it.optString("releaseDate") } else raw
         val list = sorted.mapNotNull { it.toSearchResponse(onlyType, filterContent = true, strictWestern = strictWestern) }
+            .distinctBy { it.url }
 
         // hasNext from the raw page size: a full page that filters down to
         // empty must not stop pagination.
@@ -471,6 +487,7 @@ class MovieBoxHDProvider : MainAPI() {
             .toString()
         val raw = subjectsOf(dataOf("/wefeed-mobile-bff/subject-api/search/v2", "POST", body))
         val list = raw.mapNotNull { it.toSearchResponse(filterContent = true) }
+            .distinctBy { it.url }
         return list.toNewSearchResponseList(hasNext = raw.size >= 20)
     }
 
@@ -480,7 +497,11 @@ class MovieBoxHDProvider : MainAPI() {
         val root = request("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
         val data = root.optJSONObject("data") ?: root.optJSONObject("subject") ?: JSONObject()
         val titleRaw = data.optString("title").ifBlank { data.optString("name") }
-        val title = titleRaw.substringBefore("[").trim()
+        // Strip a trailing " [tag]" only; "[REC]" is a real title.
+        val trimmedTitle = titleRaw.trim()
+        val title = (if (trimmedTitle.endsWith("]") && trimmedTitle.contains(" ["))
+            trimmedTitle.substringBeforeLast(" [") else trimmedTitle).trim()
+            .ifBlank { trimmedTitle }
         if (title.isBlank()) throw Exception("MovieBoxHD: title not found (id=$id)")
         val plot = data.optString("description")
         val releaseDate = data.optString("releaseDate")
