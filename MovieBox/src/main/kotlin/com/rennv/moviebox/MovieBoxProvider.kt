@@ -481,14 +481,15 @@ class MovieBoxProvider : MainAPI() {
             if (!inStr && ch == '/' && i + 1 < text.length && text[i + 1] == '*') {
                 val end = text.indexOf("*/", i + 2); if (end < 0) break; i = end + 2; continue
             }
-            if (!inStr && ch == '/' && i + 1 < text.length && text[i + 1] == '/') {
+            if (!inStr && ch == '/' && i + 1 < text.length && text[i + 1] == '/' && (i == 0 || text[i - 1] in " \t\n\r,{[")) {
                 val end = text.indexOf('\n', i + 2); if (end < 0) break; i = end + 1; continue
             }
             i++
             if (inStr) {
                 if (esc) esc = false else if (ch == '\\') esc = true else if (ch == quote) inStr = false
             } else when (ch) {
-                '"', '\'' -> { inStr = true; quote = ch }
+                '"' -> { inStr = true; quote = ch }
+                '\'' -> if (i >= 2 && text[i - 2] in ":,[{") { inStr = true; quote = ch }
                 '{', '[' -> if (++depth > 100) return false
                 '}', ']' -> depth--
             }
@@ -530,7 +531,7 @@ class MovieBoxProvider : MainAPI() {
                         ((prev.optString(key).isBlank() || prev.optString(key) in listOf("{}", "[]", "0", "0000") ||
                             prev.optJSONObject(key)?.let { obj ->
                                 obj.optString("url").isBlank() &&
-                                    o.optJSONObject(key)?.optString("url")?.isNotBlank() == true
+                                    (o.optJSONObject(key)?.optString("url")?.isNotBlank() == true || o.optString(key).startsWith("http"))
                             } == true ||
                             prev.optJSONArray(key)?.let { arr ->
                                 (0 until arr.length()).all { arr.optString(it).isBlank() || arr.optString(it) in listOf("{}", "{\"url\":\"\"}", "{\"subjectId\":\"\"}") }
@@ -580,7 +581,7 @@ class MovieBoxProvider : MainAPI() {
         val id = cleanId(optString("subjectId")) ?: return null
         val title = optString("title").trim().ifBlank { optString("name").trim() }.take(500).takeIf { it.isNotBlank() } ?: return null
         if (filterContent && !allowedContent(strictWestern)) return null
-        val type = if (optInt("subjectType", 1) in listOf(2, 7) || optString("subjectType").contains("serie", true) || optString("subjectType").contains("tv", true)) TvType.TvSeries else TvType.Movie
+        val type = if (optInt("subjectType", 1) in listOf(2, 7) || optString("subjectType").contains("serie", true) || optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) }) TvType.TvSeries else TvType.Movie
         if (onlyType != null && type != onlyType) return null
         val cover = optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: optString("cover").takeIf { validHttpUrl(it) }
         val year = optString("releaseDate").trim().take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
@@ -610,7 +611,7 @@ class MovieBoxProvider : MainAPI() {
             val k = cleanId(item.optString("id")) ?: return@forEach
             val prev = recById[k]
             if (prev == null) recById[k] = item else {
-                listOf("name", "countryName", "genre", "cover", "tag", "subjectType").forEach { f ->
+                listOf("name", "title", "countryName", "genre", "cover", "tag", "subjectType").forEach { f ->
                     if ((prev.optString(f).isBlank() || prev.optString(f) in listOf("0", "{\"url\":\"\"}")) && item.optString(f).isNotBlank()) prev.put(f, item.opt(f))
                 }
             }
@@ -625,7 +626,7 @@ class MovieBoxProvider : MainAPI() {
             if (!probe.allowedContent()) return@mapNotNull null
             val st = item.optString("subjectType")
             val type = if (item.optInt("subjectType", 1) in listOf(2, 7) ||
-                st.contains("serie", ignoreCase = true) || st.contains("tv", ignoreCase = true))
+                st.contains("serie", ignoreCase = true) || st.equals("tv", true) || st.equals("tvseries", true) || st.equals("tv_series", true))
                 TvType.TvSeries else TvType.Movie
             val poster = item.optString("cover").takeIf { validHttpUrl(it) } ?: item.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) }
             val ryear = yearRegex.find(item.optString("tag").take(500))?.value?.toIntOrNull()
@@ -715,7 +716,7 @@ class MovieBoxProvider : MainAPI() {
         val year = releaseDate.trim().take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
         val tags = data.optString("genre").trim().take(1000).split(",").map { it.trim().take(50) }.filter { it.isNotEmpty() }.take(20)
         val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: data.optString("cover").takeIf { validHttpUrl(it) }
-        val isSeries = data.optInt("subjectType", 1) in listOf(2, 7) || data.optString("subjectType").contains("serie", true) || data.optString("subjectType").contains("tv", true)
+        val isSeries = data.optInt("subjectType", 1) in listOf(2, 7) || data.optString("subjectType").contains("serie", true) || data.optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) }
         val score = data.optString("imdbRatingValue").trim().take(20).toDoubleOrNull()
             ?.takeIf { it in 0.0..10.0 }?.let { Score.from10(it.toString()) }
         val actors = data.optJSONArray("staffList")?.objects()
@@ -1285,7 +1286,7 @@ class MovieBoxProvider : MainAPI() {
                         if (usableDetailPath(alt))
                             cur.put("detailUrl", alt.optString("detailUrl"))
                         val mergedDet = org.json.JSONArray()
-                        val detSeen = mutableSetOf<Int>()
+                        val detSeen = mutableSetOf<Long>()
                         listOf(cur, alt).forEach { src ->
                             src.optJSONArray("resourceDetectors")?.objects()?.forEach {
                                 fun canonOf(v: Any?): String = when (v) {
@@ -1294,7 +1295,7 @@ class MovieBoxProvider : MainAPI() {
                                     else -> v.toString()
                                 }
                                 val canon = canonOf(it)
-                                if (detSeen.add(canon.hashCode())) mergedDet.put(it)
+                                if (detSeen.add(canon.hashCode().toLong() shl 32 or (canon.length.toLong() and 0xffffffffL))) mergedDet.put(it)
                             }
                         }
                         if (mergedDet.length() > 0) cur.put("resourceDetectors", mergedDet)
@@ -1383,7 +1384,7 @@ class MovieBoxProvider : MainAPI() {
                     ?: res.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
                 if (detectorLinks < 2500 && seenLinks.add(link)) {
                     detectorLinks++
-                    callback(newVideoLink(link, res.optInt("resolution", 0).takeIf { it > 0 } ?: detector.optInt("resolution", 0), dub = dubTag(id)))
+                    callback(newVideoLink(link, qualityOf(res.optString("resolution")).takeIf { it > 0 } ?: qualityOf(detector.optString("resolution")), dub = dubTag(id)))
                     found = true
                 }
             }
@@ -1392,7 +1393,7 @@ class MovieBoxProvider : MainAPI() {
             val direct = if (episode == 0 && detectorLinks < 2500) detector.optString("downloadUrl").takeIf { isPlayableUrl(it) } else null
             if (direct != null && detectorLinks < 2500 && seenLinks.add(direct)) {
                 detectorLinks++
-                callback(newVideoLink(direct, detector.optInt("resolution", 0).takeIf { it in 1..4320 } ?: 0, dub = dubTag(id)))
+                callback(newVideoLink(direct, qualityOf(detector.optString("resolution")), dub = dubTag(id)))
                 found = true
             }
         }
@@ -1427,7 +1428,7 @@ class MovieBoxProvider : MainAPI() {
                     ?: item.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
                 if (seenLinks.add(link)) {
                     resourceCount++
-                    callback(newVideoLink(link, item.optInt("resolution", 0), dub = dubTag(sid)))
+                    callback(newVideoLink(link, qualityOf(item.optString("resolution")), dub = dubTag(sid)))
                     found = true
                 }
             }

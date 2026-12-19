@@ -155,6 +155,8 @@ def absorb(x_user):
 def json_depth_ok(raw):
     depth = 0; in_str = False; esc = False; quote = '"'
     text = raw.decode("utf-8", "ignore") if isinstance(raw, bytes) else str(raw)
+    text = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
+    text = re.sub(r'(?m)^\s*//.*$', '', text)
     for ch in text:
         if in_str:
             if esc: esc = False
@@ -643,7 +645,7 @@ def data_of(root, allow_subject=True):
                 _subj = root.get("subject")
                 if isinstance(_subj, dict) and _subj is not root.get(key):
                     for _k, _v in _subj.items():
-                        if _k not in val or not ktrim(java_str(val[_k])) or java_str(val[_k]) in ("{}", "[]", "0", "[{}]"):
+                        if _k not in val or not ktrim(java_str(val[_k])) or java_str(val[_k]) in ("{}", "[]", "0", "[{}]", '[{"subjectId":""}]', '{"url":""}'):
                             val[_k] = _v
                 return val
         for key in ("data", "subject"):
@@ -655,7 +657,7 @@ def data_of(root, allow_subject=True):
 
 def web_play(sid, se, ep):
     root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}")
-    detail = next((root[k] for k in ("data","subject") if isinstance(root.get(k), dict) and any(_kk in root[k] and ktrim(java_str(root[k][_kk])) not in ("", "{}", "[]", "0", '[""]', "[{}]", '[{"subjectId":""}]') for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(root, dict) else None
+    detail = data_of(root) or None
     detail = detail if isinstance(detail, dict) else {}
     def _dp(o):
         v = (o or {}).get("detailUrl")
@@ -665,7 +667,7 @@ def web_play(sid, se, ep):
     if True:
         try:
             _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}&detail=1")
-            _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict) and any(_kk in _alt_root[k] and ktrim(java_str(_alt_root[k][_kk])) not in ("", "{}", "[]", "0", '[""]', "[{}]", '[{"subjectId":""}]') for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(_alt_root, dict) else None
+            _alt = data_of(_alt_root) or None
             if isinstance(_alt, dict) and _dp(_alt):
                 detail = {**detail, "detailUrl": _alt["detailUrl"]}
         except SystemExit:
@@ -705,7 +707,7 @@ if __name__ == "__main__":
     if not token[0]:
         print("WARN: no guest token from bootstrap; provider continues tokenless")
     _root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}")
-    detail = next((_root[k] for k in ("data","subject") if isinstance(_root.get(k), dict) and any(_kk in _root[k] and ktrim(java_str(_root[k][_kk])) not in ("", "{}", "[]", "0", '[""]', "[{}]", '[{"subjectId":""}]') for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(_root, dict) else None
+    detail = data_of(_root) or None
     detail = detail if isinstance(detail, dict) else {}
     def _usable_det(o):
         _usable_scanned = [0]
@@ -726,7 +728,7 @@ if __name__ == "__main__":
             _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}&detail=1")
         except SystemExit:
             _alt_root = {}
-        _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict) and any(_kk in _alt_root[k] and ktrim(java_str(_alt_root[k][_kk])) not in ("", "{}", "[]", "0", '[""]', "[{}]", '[{"subjectId":""}]') for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(_alt_root, dict) else None
+        _alt = data_of(_alt_root) or None
         if isinstance(_alt, dict):
             _seg = java_str(_alt.get("detailUrl")).split("?")[0].split("#")[0].rstrip("/").split("/")[-1]
             if ktrim(_seg) and len16(_seg) <= 500:
@@ -771,7 +773,7 @@ if __name__ == "__main__":
         # Provider only gets healthier if Referer stops being rejected.
         print("WARN: Referer no longer rejected; provider header policy can be revisited")
     _play_root = request(f"/wefeed-mobile-bff/subject-api/play-info?subjectId={SID}&se=0&ep=0")
-    play = next((_play_root[k] for k in ("data","subject") if isinstance(_play_root.get(k), dict) and any(_kk in _play_root[k] and ktrim(java_str(_play_root[k][_kk])) not in ("", "{}", "[]", "0", '[""]', "[{}]", '[{"subjectId":""}]') for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(_play_root, dict) else None
+    play = data_of(_play_root) or None
     play = play if isinstance(play, dict) else {}
     streams = dicts(play.get("streams"))
     nested = dicts((play.get("data") or {}).get("streams")) if isinstance(play.get("data"), dict) else []

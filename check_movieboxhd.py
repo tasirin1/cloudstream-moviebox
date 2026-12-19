@@ -215,6 +215,8 @@ def opt_bool(v):
 def json_depth_ok(raw):
     depth = 0; in_str = False; esc = False; quote = '"'
     text = raw.decode("utf-8", "ignore") if isinstance(raw, bytes) else str(raw)
+    text = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
+    text = re.sub(r'(?m)^\s*//.*$', '', text)
     for ch in text:
         if in_str:
             if esc: esc = False
@@ -429,7 +431,7 @@ def data_of(root, allow_subject=True):
                 _subj = root.get("subject")
                 if isinstance(_subj, dict) and _subj is not root.get(key):
                     for _k, _v in _subj.items():
-                        if _k not in val or not ktrim(java_str(val[_k])) or java_str(val[_k]) in ("{}", "[]", "0", "[{}]"):
+                        if _k not in val or not ktrim(java_str(val[_k])) or java_str(val[_k]) in ("{}", "[]", "0", "[{}]", '[{"subjectId":""}]', '{"url":""}'):
                             val[_k] = _v
                 return val
         for key in ("data", "subject"):
@@ -509,7 +511,7 @@ def main():
             if len(_cands) >= 200:
                 break
         for s in _cands:
-            if opt_int(s.get("subjectType"), 1) not in (2, 7):
+            if opt_int(s.get("subjectType"), 1) not in (2, 7) and "serie" not in java_str(s.get("subjectType")).lower() and java_str(s.get("subjectType")).lower() not in ("tv", "tvseries", "tv_series"):
                 continue
             try:
                 _root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(clean_id(s.get("subjectId")) or "")}")
@@ -524,7 +526,7 @@ def main():
                 continue
             # Detail must really be that series with a title (provider
             # load() throws otherwise), dubs need subjectId+lanName.
-            if opt_int(cand.get("subjectType"), 1) not in (2, 7):
+            if opt_int(cand.get("subjectType"), 1) not in (2, 7) and "serie" not in java_str(cand.get("subjectType")).lower() and java_str(cand.get("subjectType")).lower() not in ("tv", "tvseries", "tv_series"):
                 continue
             if not (ktrim(java_str(cand.get("title"))) or ktrim(java_str(cand.get("name")))):
                 continue
@@ -666,13 +668,13 @@ def main():
         if _k not in _by:
             _by[_k] = dict(_i)
         else:
-            for _f in ("name","countryName","genre","cover","tag","subjectType"):
+            for _f in ("name","title","countryName","genre","cover","tag","subjectType"):
                 if (not ktrim(_s(_by[_k].get(_f))) or _s(_by[_k].get(_f)) in ("0", '{"url":""}')) and ktrim(_s(_i.get(_f))):
                     _by[_k][_f] = _i.get(_f)
     items = list(_by.values())
     usable = [i for i in items if clean_id(i.get("id"))
-              and clean_id(i.get("id")) != clean_id(sid) and ktrim(_s(i.get("name")))
-              and not india.search((take16(ktrim(_s(i.get("name"))), 20000) + " "
+              and clean_id(i.get("id")) != clean_id(sid) and (ktrim(_s(i.get("name"))) or ktrim(_s(i.get("title"))))
+              and not india.search((take16(ktrim(_s(i.get("name"))) or ktrim(_s(i.get("title"))), 20000) + " "
                                     + take16(ktrim(_s(i.get("countryName"))), 20000).lower().replace(".", "")
                                     + " " + take16(ktrim(_s(i.get("genre"))), 20000).lower()).lower())]
     check(usable, f"recommend movieItems has no usable id/name rows ({len(items)} items)")
