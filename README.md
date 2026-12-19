@@ -4,9 +4,9 @@ CloudStream 3 extensions for [moviebox.ph](https://moviebox.ph), talking to
 the same mobile BFF API as the official app (`api*.aoneroom.com`,
 `wefeed-mobile-bff`) plus the web H5 API for series streams.
 
-This is the `tasirin1` fork of
+Standalone repository maintained by `tasirin1`, originally based on
 [Rennvol/cloudstream-moviebox](https://github.com/Rennvol/cloudstream-moviebox),
-maintained for low-end Android TV / STB boxes: `minSdk 21`, so the plugins
+kept for low-end Android TV / STB boxes: `minSdk 21`, so the plugins
 load on Android 6 (API 23) devices where newer plugins (minSdk 26) are
 rejected.
 
@@ -28,7 +28,7 @@ one that gets fixes first.
 | MovieBox | Same provider, kept as a second installable copy |
 
 Content note: titles signalling Indian/Pakistani/etc. origin are filtered
-out of the home rows and search, matching the web categories this fork
+out of the home rows and search, matching the web categories this repository
 mirrors.
 
 ## Build

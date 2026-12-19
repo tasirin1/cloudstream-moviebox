@@ -1,6 +1,6 @@
 {
   "name": "Tasirin MovieBox Repo",
-  "description": "MovieBox & MovieBoxHD - fork of Rennvol/cloudstream-moviebox, minSdk 21 for STB",
+  "description": "MovieBox & MovieBoxHD - standalone, originally based on Rennvol/cloudstream-moviebox, minSdk 21 for STB",
   "manifestVersion": 1,
   "pluginLists": [
     "https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/plugins.json"
