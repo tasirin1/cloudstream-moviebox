@@ -411,7 +411,7 @@ class MovieBoxHDProvider : MainAPI() {
                 t.startsWith("fhd") || t.startsWith("fullhd") -> Regex("^(?:fhd|fullhd)([2-9]\\d{2}|\\d{4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 1080
                 t.startsWith("hd") && !t.startsWith("hdr") -> Regex("^(?:hd|sd)([2-9]\\d{2}|\\d{4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 720
                 t.startsWith("sd") && !t.startsWith("sdr") -> Regex("^(?:hd|sd)([2-9]\\d{2}|\\d{4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 480
-                else -> Regex("(\\d{3,4})(?:[pi]|hd|fhd|uhd|sd)").find(t)?.groupValues?.get(1)?.toIntOrNull()
+                else -> Regex("(\\d{2,4})(?:[pi]|hd|fhd|uhd|sd)").find(t)?.groupValues?.get(1)?.toIntOrNull()
                     ?: t.split("x").mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 }?.minOrNull()
                     ?: t.toIntOrNull()
             }?.takeIf { it in 1..4320 }
@@ -586,7 +586,7 @@ class MovieBoxHDProvider : MainAPI() {
         val id = cleanId(optString("subjectId")) ?: return null
         val title = optString("title").trim().takeIf { !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty().ifBlank { optString("name").trim().takeIf { !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty() }.take(500).takeIf { it.isNotBlank() } ?: return null
         if (filterContent && !allowedContent(strictWestern)) return null
-        val type = if (optInt("subjectType", 1) in listOf(2, 7) || optString("subjectType").contains("serie", true) || optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) }) TvType.TvSeries else TvType.Movie
+        val type = if (optInt("subjectType", 1) in listOf(2, 7) || optString("subjectType").contains("serie", true) || optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) || v.equals("tv-show", true) || v.equals("tv_show", true) || v.equals("tv show", true) }) TvType.TvSeries else TvType.Movie
         if (onlyType != null && type != onlyType) return null
         val cover = optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: optString("cover").takeIf { validHttpUrl(it) }
         val year = Regex("(?<!\\d)(19|20)\\d{2}(?!\\d)").find(optString("releaseDate"))?.value?.toIntOrNull()?.takeIf { it in 1900..2100 }
@@ -727,7 +727,7 @@ class MovieBoxHDProvider : MainAPI() {
         val year = Regex("(?<!\\d)(19|20)\\d{2}(?!\\d)").find(releaseDate)?.value?.toIntOrNull()?.takeIf { it in 1900..2100 }
         val tags = data.optString("genre").takeIf { !it.trim().let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty().trim().take(1000).split(",", "/", "|", ";", "&").map { it.trim().take(50) }.filter { it.isNotEmpty() && !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.distinct().take(20)
         val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: data.optString("cover").takeIf { validHttpUrl(it) }
-        val isSeries = data.optInt("subjectType", 1) in listOf(2, 7) || data.optString("subjectType").contains("serie", true) || data.optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) }
+        val isSeries = data.optInt("subjectType", 1) in listOf(2, 7) || data.optString("subjectType").contains("serie", true) || data.optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) || v.equals("tv-show", true) || v.equals("tv_show", true) || v.equals("tv show", true) }
         val score = data.optString("imdbRatingValue").trim().take(20).let { v -> val n = v.substringBefore("/").substringBefore("%").trim().replace(",", ".").toDoubleOrNull(); if ((v.replace(" ", "").contains("/100") || v.contains("%")) && n != null) n / 10 else n }
             ?.takeIf { it in 0.1..10.0 }?.let { Score.from10(it.toString()) }
         val actors = data.optJSONArray("staffList")?.objects()
