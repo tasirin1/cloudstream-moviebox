@@ -730,7 +730,6 @@ class MovieBoxHDProvider : MainAPI() {
 
         val episodes = mutableListOf<Episode>()
         val seen = mutableSetOf<String>()
-        val sidsWithEpisodes = mutableSetOf<String>()
         for (sid in subjectIds) {
             if (episodes.size >= 10000) break
             val seasons = dataOfOrNull("/wefeed-mobile-bff/subject-api/season-info?subjectId=${Uri.encode(sid)}")
@@ -766,8 +765,6 @@ class MovieBoxHDProvider : MainAPI() {
                 }
             }
         }
-        // Which sids already have episodes from season-info.
-        seen.forEach { sidsWithEpisodes += it.substringBefore("|") }
         fun decodeEp(item: JSONObject): Pair<Int, Int>? {
             val rawEp = item.optInt("episode", item.optInt("ep", 0))
             if (rawEp <= 0) return null
@@ -787,10 +784,9 @@ class MovieBoxHDProvider : MainAPI() {
         }
         for (sid in subjectIds) {
             if (episodes.size >= 10000) break
-            // Merge the resource pager (dedup via seen) so partial
-            // season-info cannot hide later seasons, but gate the extra
-            // pages: page 1 is a probe; continue only if it (or a missing
-            // season-info) shows episodes season-info did not.
+            // Merge the full resource pager (dedup via seen): partial
+            // season-info can hide episodes on any later page, and there
+            // is no cheaper signal than reading the pages (max 10/dub).
             val list = if (sid == id) titleResourceItems else {
                 val items = mutableListOf<JSONObject>()
                 var fpage = 1
@@ -799,9 +795,6 @@ class MovieBoxHDProvider : MainAPI() {
                     val pageItems = res.optJSONArray("list")?.objects() ?: emptyList()
                     items += pageItems.take(10000 - items.size)
                     if (res.optJSONObject("pager")?.optBoolean("hasMore") != true) break
-                    if (fpage == 1 && sid in sidsWithEpisodes && pageItems.none { item ->
-                            val d = decodeEp(item); d != null && "$sid|${d.first}|${d.second}" !in seen
-                        }) break
                     fpage++
                 }
                 items

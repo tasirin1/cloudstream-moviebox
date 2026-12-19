@@ -125,7 +125,7 @@ def public_host(url):
     if parts.scheme not in ("http", "https"):
         return False
     try:
-        if parts.port not in (None, 80, 443):
+        if parts.port is not None and not 1 <= parts.port <= 65535:
             return False
     except ValueError:
         return False
@@ -206,7 +206,7 @@ def request(path, body=None, bootstrap=False):
                     if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
                         errors.append(f"{host} body too large/deep")
                         continue
-                    root = json.loads_strict(_raw)
+                    root = json.loads_strict(_raw) if _raw.strip() or not bootstrap else {}
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -309,11 +309,11 @@ def playable(url):
                    (o1 == 100 and 64 <= o2 <= 127) or o1 >= 224:
                     return False
         rest = authority[close + 1:]
-        if rest and (not rest.startswith(":") or not rest[1:].isdecimal() or len(rest[1:]) > 5 or not 1 <= int(rest[1:]) <= 65535):
+        if rest and (not rest.startswith(":") or not rest[1:].isdecimal() or len(rest[1:]) > 10 or not 1 <= int(rest[1:]) <= 65535):
             return False
     else:
         host = authority.split(":")[0][:-1] if authority.split(":")[0].endswith(".") else authority.split(":")[0]
-        if ":" in authority and (not authority.split(":", 1)[1].isdecimal() or len(authority.split(":", 1)[1]) > 5 or not 1 <= int(authority.split(":", 1)[1]) <= 65535):
+        if ":" in authority and (not authority.split(":", 1)[1].isdecimal() or len(authority.split(":", 1)[1]) > 10 or not 1 <= int(authority.split(":", 1)[1]) <= 65535):
             return False
         if not host or len(host) > 253 or "." not in host:
             return False

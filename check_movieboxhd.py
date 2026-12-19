@@ -175,7 +175,7 @@ def _public(url):
     if parts.scheme not in ("http", "https"):
         return False
     try:
-        if parts.port not in (None, 80, 443):
+        if parts.port is not None and not 1 <= parts.port <= 65535:
             return False
     except ValueError:
         return False
@@ -230,7 +230,7 @@ def request(path_q, method="GET", body=None, bootstrap=False):
                     if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
                         errors.append(f"{host} body too large/deep")
                         continue
-                    root = json.loads_strict(_raw)
+                    root = json.loads_strict(_raw) if _raw.strip() or not bootstrap else {}
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
