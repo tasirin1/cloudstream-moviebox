@@ -377,9 +377,13 @@ class MovieBoxHDProvider : MainAPI() {
         val type = if (optInt("subjectType", 1) in listOf(2, 7)) TvType.TvSeries else TvType.Movie
         if (onlyType != null && type != onlyType) return null
         val cover = optJSONObject("cover")?.optString("url")?.takeIf { it.startsWith("http") }
-        return newMovieSearchResponse(title, "$id|0|0", type) {
+        val year = optString("releaseDate").take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
+        return if (type == TvType.TvSeries) newTvSeriesSearchResponse(title, "$id|0|0", type) {
             posterUrl = cover
-            this.year = optString("releaseDate").take(4).toIntOrNull()
+            this.year = year
+        } else newMovieSearchResponse(title, "$id|0|0", type) {
+            posterUrl = cover
+            this.year = year
         }
     }
 
