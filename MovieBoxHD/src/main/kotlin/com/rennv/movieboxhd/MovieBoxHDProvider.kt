@@ -104,13 +104,19 @@ class MovieBoxHDProvider : MainAPI() {
         @Volatile
         private var bearer: String? = null
 
-        // Guards clientInfo/bearer swaps so a token from the old identity
-        // never lands on the new one; tokenMutex dedups parallel bootstraps.
+        // identityGen binds every token to the identity that earned it:
+        // a late response from a rotated-away identity must not install
+        // its token on the new one. tokenMutex dedups bootstraps.
         private val identityLock = Any()
         private val tokenMutex = Mutex()
+        @Volatile private var bootstrapTriedGen = -1
+        @Volatile private var identityGen = 0
 
-        private fun rotateIdentity() {
+        /** Rotate only if nobody else already did for this generation. */
+        private fun rotateIdentityIf(gen: Int) {
             synchronized(identityLock) {
+                if (identityGen != gen) return
+                identityGen++
                 clientInfo = newClientInfo()
                 bearer = null
             }
@@ -207,6 +213,10 @@ class MovieBoxHDProvider : MainAPI() {
         for (round in 0..1) {
             var banHit = false
             val authToken = if (!bootstrap) currentToken() else null
+            // Snapshot identity for the whole round: headers and any
+            // absorbed token stay paired even if another call rotates.
+            val gen = identityGen
+            val info = clientInfo
             for (host in HOSTS) {
                 val url = host + pathWithQuery
                 val ts = System.currentTimeMillis()
@@ -217,7 +227,7 @@ class MovieBoxHDProvider : MainAPI() {
                     "Connection" to "keep-alive",
                     "x-client-token" to xClientToken(ts),
                     "x-tr-signature" to xTrSignature(method, accept, contentType, url, body, ts),
-                    "x-client-info" to clientInfo,
+                    "x-client-info" to info,
                     "x-client-status" to "0",
                 )
                 authToken?.let { headers["Authorization"] = "Bearer $it" }
@@ -235,7 +245,7 @@ class MovieBoxHDProvider : MainAPI() {
                     continue
                 }
 
-                response.headers["x-user"]?.let { absorbToken(it) }
+                response.headers["x-user"]?.let { absorbToken(it, gen) }
 
                 if (response.code == 200) {
                     // A 200 with a non-JSON body (WAF/challenge page) is a
@@ -257,10 +267,13 @@ class MovieBoxHDProvider : MainAPI() {
             if (round == 0 && banHit) {
                 // Also when this call IS the bootstrap: rotate and retry the
                 // same path with the fresh identity instead of giving up.
-                rotateIdentity()
+                rotateIdentityIf(gen)
+                // Bootstrap the fresh identity through the shared mutex
+                // path; parallel banned calls share one bootstrap instead
+                // of stampeding rotations that cancel each other out.
                 if (!bootstrap) {
                     try {
-                        request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap = true)
+                        currentToken()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -273,10 +286,12 @@ class MovieBoxHDProvider : MainAPI() {
         throw Exception("MovieBoxHD request failed: $lastError")
     }
 
-    private fun absorbToken(xUser: String) {
+    private fun absorbToken(xUser: String, gen: Int) {
         try {
             JSONObject(xUser).optString("token").takeIf { it.isNotBlank() }?.let { token ->
-                synchronized(identityLock) { bearer = token }
+                synchronized(identityLock) {
+                    if (identityGen == gen) bearer = token
+                }
             }
         } catch (_: Exception) {
         }
@@ -288,6 +303,10 @@ class MovieBoxHDProvider : MainAPI() {
         // instead of stampeding the BFF and tripping the soft-ban.
         return tokenMutex.withLock {
             bearer?.let { return@withLock it }
+            // A bootstrap that returns no token must not be retried by
+            // every parallel caller in turn (soft-ban stampede).
+            if (bootstrapTriedGen == identityGen) return@withLock null
+            bootstrapTriedGen = identityGen
             request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap = true)
             bearer
         }
