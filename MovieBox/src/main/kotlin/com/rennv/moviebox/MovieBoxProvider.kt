@@ -404,7 +404,7 @@ class MovieBoxProvider : MainAPI() {
     private suspend fun dataOf(pathWithQuery: String, method: String = "GET", body: String? = null): JSONObject? {
         val root = request(pathWithQuery, method, body)
         val usableKeys = listOf("subjectList", "subjects", "items", "results", "title", "name", "streams", "resourceDetectors", "dubs", "detailUrl", "movieItems", "extCaptions", "data", "list", "pager", "seasons")
-        return root.optJSONObject("data")?.takeIf { d -> usableKeys.any { d.has(it) && d.optString(it).isNotBlank() && d.optString(it) !in listOf("{}", "[]") } }
+        return root.optJSONObject("data")?.takeIf { d -> usableKeys.any { d.has(it) && d.optString(it).isNotBlank() && d.optString(it) !in listOf("{}", "[]", "0", "[\"\"]") } }
             ?: root.optJSONObject("subject") ?: root.optJSONObject("data")
     }
 
@@ -541,7 +541,7 @@ class MovieBoxProvider : MainAPI() {
 
     private fun JSONObject.toSearchResponse(onlyType: TvType? = null, filterContent: Boolean = true, strictWestern: Boolean = false): SearchResponse? {
         val id = cleanId(optString("subjectId")) ?: return null
-        val title = optString("title").ifBlank { optString("name") }.trim().take(500).takeIf { it.isNotBlank() } ?: return null
+        val title = optString("title").trim().ifBlank { optString("name").trim() }.take(500).takeIf { it.isNotBlank() } ?: return null
         if (filterContent && !allowedContent(strictWestern)) return null
         val type = if (optInt("subjectType", 1) in listOf(2, 7)) TvType.TvSeries else TvType.Movie
         if (onlyType != null && type != onlyType) return null
@@ -574,7 +574,7 @@ class MovieBoxProvider : MainAPI() {
             val prev = recById[k]
             if (prev == null) recById[k] = item else {
                 listOf("name", "countryName", "genre", "cover", "tag", "subjectType").forEach { f ->
-                    if (prev.optString(f).isBlank() && item.optString(f).isNotBlank()) prev.put(f, item.opt(f))
+                    if ((prev.optString(f).isBlank() || prev.optString(f) in listOf("0", "{\"url\":\"\"}")) && item.optString(f).isNotBlank()) prev.put(f, item.opt(f))
                 }
             }
         }
@@ -660,6 +660,12 @@ class MovieBoxProvider : MainAPI() {
         val root = request("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
         val data = root.optJSONObject("data")?.takeIf { it.optString("title").isNotBlank() || it.optString("name").isNotBlank() }
             ?: root.optJSONObject("subject") ?: root.optJSONObject("data") ?: JSONObject()
+        root.optJSONObject("subject")?.let { subj ->
+            if (subj !== data) {
+                val ks = subj.keys()
+                while (ks.hasNext()) { val k = ks.next(); if (!data.has(k)) data.put(k, subj.opt(k)) }
+            }
+        }
         val titleRaw = data.optString("title").trim().ifBlank { data.optString("name").trim() }.take(1000)
         // Strip a trailing " [tag]" only; "[REC]" is a real title.
         val trimmedTitle = titleRaw.trim()
@@ -919,7 +925,7 @@ class MovieBoxProvider : MainAPI() {
             return ((v + 59) / 60).takeIf { it in 1..100000 }?.toInt()
         }
         if (value.contains(":")) return null
-        return Regex("(\\d+)").find(value)?.groupValues?.get(1)?.toLongOrNull()
+        return Regex("(\d+(?:\.\d+)?)").find(value)?.groupValues?.get(1)?.toDoubleOrNull()?.let { kotlin.math.ceil(it).toLong() }
             ?.takeIf { it in 1..100000 }?.toInt()
     }
 
@@ -979,7 +985,7 @@ class MovieBoxProvider : MainAPI() {
                     headGroups == listOf(0x64, 0xff9b) ||
                     headGroups == listOf(0x64, 0xff9b, 0, 0, 0, 0) ||
                     (headGroups.size == 6 && headGroups.take(5).all { it == 0 } && headGroups[5] == 0xffff) ||
-                    headGroups == listOf(0, 0xffff)
+                    headGroups == listOf(0, 0xffff) || headGroups == listOf(0, 0, 0xffff) || headGroups == listOf(0x64, 0xff9b, 0)
                 if (headGroups.size >= 2 && headGroups[0] == 0x3fff && headGroups[1] < 0x1000) return false
                 if (headGroups.size == 1 && headGroups[0] == 0x3fff) return false
                 if (low6.startsWith("::") && !low6.startsWith("::ffff:") && !mappedOrNat64) return false
@@ -1227,7 +1233,7 @@ class MovieBoxProvider : MainAPI() {
                 ?.let { alt ->
                     val cur = detail
                     detail = if (cur == null) alt else {
-                        if (!usableDetailPath(cur) && usableDetailPath(alt))
+                        if (usableDetailPath(alt))
                             cur.put("detailUrl", alt.optString("detailUrl"))
                         val mergedDet = org.json.JSONArray()
                         val detSeen = mutableSetOf<String>()
@@ -1291,7 +1297,9 @@ class MovieBoxProvider : MainAPI() {
                 // series H5 CDN needs movie-box.co Referer; api6 mobile CDN rejects it
                 if (seenLinks.add(link)) {
                     webCount++
-                    callback(newVideoLink(link, quality, mapOf("Referer" to "$WEB_HOST/"), dubTag(id)))
+                    val webCookie = stream.optString("signCookie").takeIf { it.isNotBlank() && it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } }
+                    val webHeaders = if (webCookie != null) mapOf("Referer" to "$WEB_HOST/", "Cookie" to webCookie) else mapOf("Referer" to "$WEB_HOST/")
+                    callback(newVideoLink(link, quality, webHeaders, dubTag(id)))
                     found = true
                 }
             }

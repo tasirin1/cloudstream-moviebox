@@ -17,6 +17,10 @@ def decode_body(raw):
         return raw.decode("utf-32", "replace")
     if raw.startswith(codecs.BOM_UTF16_LE) or raw.startswith(codecs.BOM_UTF16_BE):
         return raw.decode("utf-16", "replace")
+    if len(raw) > 3 and raw[1:2] == b"\x00" and raw[3:4] == b"\x00":
+        return raw.decode("utf-16-le", "replace")
+    if len(raw) > 3 and raw[0:1] == b"\x00" and raw[2:3] == b"\x00":
+        return raw.decode("utf-16-be", "replace")
     return raw.decode("utf-8-sig", "replace")
 
 def json_loads_strict(t):
@@ -29,8 +33,14 @@ def json_loads_strict(t):
             obj, _ = json.JSONDecoder(parse_constant=_reject_const).raw_decode(t.lstrip())
             return obj
         except Exception:
-            obj, _ = json.JSONDecoder(parse_constant=_reject_const).raw_decode(t.lstrip().replace("'", chr(34)))
-            return obj
+            try:
+                obj, _ = json.JSONDecoder(parse_constant=_reject_const).raw_decode(t.lstrip().replace("'", chr(34)))
+                return obj
+            except Exception:
+                _u = re.sub(r'([{,]\s*)([A-Za-z_][\w]*)(\s*:)', r'\1"\2"\3', t)
+                _u = re.sub(r':\s*([A-Za-z_][\w ]*?)(\s*[,}])', r': "\1"\2', _u)
+                obj, _ = json.JSONDecoder(parse_constant=_reject_const).raw_decode(_u.lstrip())
+                return obj
 
 
 def check_deadline(where):
@@ -402,7 +412,7 @@ def data_of(root, allow_subject=True):
         _keys = ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons")
         for key in ("data", "subject"):
             val = root.get(key)
-            if isinstance(val, dict) and any(k in val and java_str(val[k]).strip() not in ("", "{}", "[]") for k in _keys):
+            if isinstance(val, dict) and any(k in val and ktrim(java_str(val[k])) not in ("", "{}", "[]") for k in _keys):
                 return val
         for key in ("data", "subject"):
             val = root.get(key)
