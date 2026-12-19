@@ -442,17 +442,17 @@ class MovieBoxHDProvider : MainAPI() {
         }
         return try {
             val t = response.body.stringCapped()
-            if (!jsonDepthOk(t)) null else JSONObject(t).optJSONObject("data")
+            if (!jsonDepthOk(t)) null else dataOf(JSONObject(t))
         } catch (_: Exception) { null } catch (_: StackOverflowError) { null }
     }
 
     private fun jsonDepthOk(text: String): Boolean {
-        var depth = 0; var inStr = false; var esc = false
+        var depth = 0; var inStr = false; var esc = false; var quote = '"'
         for (ch in text) {
             if (inStr) {
-                if (esc) esc = false else if (ch == '\\') esc = true else if (ch == '"') inStr = false
+                if (esc) esc = false else if (ch == '\\') esc = true else if (ch == quote) inStr = false
             } else when (ch) {
-                '"' -> inStr = true
+                '"', '\'' -> { inStr = true; quote = ch }
                 '{', '[' -> if (++depth > 100) return false
                 '}', ']' -> depth--
             }
@@ -567,7 +567,7 @@ class MovieBoxHDProvider : MainAPI() {
         val text = resp.body.stringCapped()
         if (!jsonDepthOk(text)) return emptyList()
         val seenRec = mutableSetOf<String>()
-        val recItems = JSONObject(text).optJSONObject("data")?.optJSONArray("movieItems")?.objects().orEmpty()
+        val recItems = dataOf(JSONObject(text)).optJSONArray("movieItems")?.objects().orEmpty()
         val recById = linkedMapOf<String, JSONObject>()
         recItems.forEach { item ->
             val k = cleanId(item.optString("id")) ?: return@forEach
@@ -663,7 +663,7 @@ class MovieBoxHDProvider : MainAPI() {
         root.optJSONObject("subject")?.let { subj ->
             if (subj !== data) {
                 val ks = subj.keys()
-                while (ks.hasNext()) { val k = ks.next(); if (!data.has(k) || data.optString(k).isBlank() || data.optString(k) in listOf("{}", "[]", "0")) data.put(k, subj.opt(k)) }
+                while (ks.hasNext()) { val k = ks.next(); if (!data.has(k) || data.optString(k).isBlank() || data.optString(k) in listOf("{}", "[]", "0", "{\"url\":\"\"}")) data.put(k, subj.opt(k)) }
             }
         }
         val titleRaw = data.optString("title").trim().ifBlank { data.optString("name").trim() }.take(1000)
@@ -1154,10 +1154,16 @@ class MovieBoxHDProvider : MainAPI() {
             val streams = ((play.optJSONArray("streams")?.objects() ?: emptyList()) +
                 (play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()))
                 .groupBy { listOf(it.optString("url"), it.optString("signCookie")) }
-                .values.map { group -> group.maxBy { st ->
-                    st.optString("resolutions").trim().take(200).split(",")
-                        .mapNotNull { it.trim().toIntOrNull()?.takeIf { q -> q in 1..4320 } }.maxOrNull() ?: 0
-                } }
+                .values.map { group ->
+                    val best = group.maxBy { st ->
+                        st.optString("resolutions").trim().take(200).split(",")
+                            .mapNotNull { it.trim().toIntOrNull()?.takeIf { q -> q in 1..4320 } }.maxOrNull() ?: 0
+                    }
+                    if (best.optString("id").isBlank() || best.optString("id").length > 200)
+                        group.firstOrNull { it.optString("id").isNotBlank() && it.optString("id").length <= 200 }
+                            ?.let { best.put("id", it.optString("id")) }
+                    best
+                }
             var streamCount = 0
             streams.forEach { stream ->
                 if (streamCount >= 30 && captionBudget <= 0) return@forEach
@@ -1241,7 +1247,12 @@ class MovieBoxHDProvider : MainAPI() {
                         val detSeen = mutableSetOf<String>()
                         listOf(cur, alt).forEach { src ->
                             src.optJSONArray("resourceDetectors")?.objects()?.forEach {
-                                val canon = it.keys().asSequence().sorted().joinToString("|") { k -> "$k=${it.opt(k)}" }
+                                fun canonOf(v: Any?): String = when (v) {
+                                    is JSONObject -> v.keys().asSequence().sorted().joinToString("|", "{", "}") { k -> "$k=${canonOf(v.opt(k))}" }
+                                    is JSONArray -> (0 until v.length()).joinToString("|", "[", "]") { i -> canonOf(v.opt(i)) }
+                                    else -> v.toString()
+                                }
+                                val canon = canonOf(it)
                                 if (detSeen.add(canon)) mergedDet.put(it)
                             }
                         }
@@ -1300,7 +1311,9 @@ class MovieBoxHDProvider : MainAPI() {
                     .mapNotNull { it.trim().toIntOrNull()?.takeIf { q -> q in 1..4320 } }
                     .maxOrNull() ?: 0
                 // series H5 CDN needs movie-box.co Referer; api6 mobile CDN rejects it
-                if (seenLinks.add(link)) {
+                val webCookieKey = stream.optString("signCookie").takeIf { it.isNotBlank() && it.length <= 4096 } ?: ""
+                if (if (webCookieKey.isNotBlank()) seenSignedLinks.add(link to webCookieKey) else seenLinks.add(link)) {
+                    if (webCookieKey.isNotBlank()) seenSignedUrls += link
                     webCount++
                     val webCookie = stream.optString("signCookie").takeIf { it.isNotBlank() && it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } }
                     val webHeaders = if (webCookie != null) mapOf("Referer" to "$WEB_HOST/", "Cookie" to webCookie) else mapOf("Referer" to "$WEB_HOST/")

@@ -21,7 +21,10 @@ def decode_body(raw):
         return raw.decode("utf-16-le", "replace")
     if len(raw) > 3 and raw[0:1] == b"\x00" and raw[2:3] == b"\x00":
         return raw.decode("utf-16-be", "replace")
-    return raw.decode("utf-8-sig", "replace")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", "replace")
 
 def json_loads_strict(t):
     if isinstance(t, bytes):
@@ -471,7 +474,7 @@ def main():
             if "deadline" in str(e):
                 raise
             continue
-        _india = __import__("re").compile(r"(?<![A-Za-z0-9])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9])")
+        _india = __import__("re").compile(r"(?<![A-Za-z0-9])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri[ _-]lanka|sri[ _-]lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9])")
         def _allowed(x):
             _raw = take16(ktrim(java_str(x.get("title"))), 20000)
             if not ktrim(_raw):
@@ -620,7 +623,7 @@ def main():
     except Exception as e:
         raise SystemExit(f"FAIL: recommend endpoint: {type(e).__name__}: {e}")
     import re as _re
-    india = _re.compile(r"(?<![A-Za-z0-9])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9])")
+    india = _re.compile(r"(?<![A-Za-z0-9])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri[ _-]lanka|sri[ _-]lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9])")
     def _s(v):
         return java_str(v)
     _by = {}

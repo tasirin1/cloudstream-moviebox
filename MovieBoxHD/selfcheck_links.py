@@ -31,7 +31,10 @@ def decode_body(raw):
         return raw.decode("utf-16-le", "replace")
     if len(raw) > 3 and raw[0:1] == b"\x00" and raw[2:3] == b"\x00":
         return raw.decode("utf-16-be", "replace")
-    return raw.decode("utf-8-sig", "replace")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", "replace")
 
 def json_loads_strict(t):
     if isinstance(t, bytes):
@@ -532,7 +535,7 @@ def playable(url):
         if any(len16(lb) > 63 for lb in labels):
             return False
         if any(not lb or lb.startswith("-") or lb.endswith("-") or
-               any(not (c.isalpha() or c.isdecimal() or c == "-") for c in lb) for lb in labels):
+               any(not (c.isalpha() or (c.isdecimal() and c.isascii()) or c == "-") for c in lb) for lb in labels):
             return False
         if any(lb.lower().startswith("0x") for lb in labels):
             return False
@@ -627,7 +630,7 @@ def web_play(sid, se, ep):
         v = java_str(v)
         seg = v.split("?")[0].split("#")[0].rstrip("/").split("/")[-1]
         return seg if ktrim(seg) and len16(seg) <= 500 else ""
-    if not _dp(detail):
+    if True:
         try:
             _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}&detail=1")
             _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict) and any(_kk in _alt_root[k] and ktrim(java_str(_alt_root[k][_kk])) not in ("", "{}", "[]", "0", '[""]') for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(_alt_root, dict) else None
@@ -693,7 +696,8 @@ if __name__ == "__main__":
             _alt_root = {}
         _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict) and any(_kk in _alt_root[k] and ktrim(java_str(_alt_root[k][_kk])) not in ("", "{}", "[]", "0", '[""]') for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(_alt_root, dict) else None
         if isinstance(_alt, dict):
-            if _alt.get("detailUrl"):
+            _seg = java_str(_alt.get("detailUrl")).split("?")[0].split("#")[0].rstrip("/").split("/")[-1]
+            if ktrim(_seg) and len16(_seg) <= 500:
                 detail["detailUrl"] = _alt["detailUrl"]
             _seen_det = set(); detail["resourceDetectors"] = [d for d in dicts(detail.get("resourceDetectors")) + dicts(_alt.get("resourceDetectors")) if not (json.dumps(d, sort_keys=True) in _seen_det or _seen_det.add(json.dumps(d, sort_keys=True)))]
             detail["dubs"] = dicts(detail.get("dubs")) + dicts(_alt.get("dubs"))
