@@ -7,7 +7,7 @@ Mirrors the provider: random device identity, host fallback, one identity
 rotation on soft-ban (401/406/441). Failures raise SystemExit with the
 actual host/status, never a bare assert (asserts vanish under python3 -O).
 """
-import argparse, base64, hashlib, hmac, json, sys, time, urllib.error, urllib.parse, urllib.request, uuid
+import argparse, re, base64, hashlib, hmac, json, sys, time, urllib.error, urllib.parse, urllib.request, uuid
 
 DEADLINE = None  # set in main(): whole run, not per request
 
@@ -72,10 +72,24 @@ def _java_float(v):
         return "Infinity" if v > 0 else "-Infinity"
     ax = abs(v)
     if ax != 0 and (ax >= 1e7 or ax < 1e-3):
-        m, e = repr(v).split("e")
+        if ax == 5e-324:
+            return "-4.9E-324" if v < 0 else "4.9E-324"
+        r = repr(v)
+        if "e" in r:
+            m, e = r.split("e")
+        else:
+            sign = "-" if v < 0 else ""
+            digits = r.lstrip("-").replace(".", "").rstrip("0") or "0"
+            e = str(int(ax.__floor__()).__str__().__len__() - 1) if ax >= 1 else None
+            if e is None:
+                frac = r.split(".")[1]
+                lead = len(frac) - len(frac.lstrip("0"))
+                e = str(-lead - 1)
+                digits = frac.lstrip("0").rstrip("0")
+            m = sign + digits[0] + ("." + digits[1:] if len(digits) > 1 else ".0")
         if "." not in m:
             m += ".0"
-        return "4.9E-324" if m == "5.0" and int(e) == -324 else f"{m}E{int(e)}"
+        return f"{m}E{int(e)}"
     return repr(v)
 
 
@@ -153,7 +167,7 @@ def java_dumps(v):
     if isinstance(v, (int, float)):
         return java_str(v)
     if isinstance(v, str):
-        return json.dumps(v, ensure_ascii=False).replace("/", "\\/")
+        return re.sub(r"\\u(d[89a-f][0-9a-f]{2})", lambda m: chr(int(m.group(1), 16)), json.dumps(v, ensure_ascii=False).replace("/", "\\/"))
     if isinstance(v, list):
         return "[" + ",".join(java_dumps(x) for x in v) + "]"
     if isinstance(v, dict):
@@ -258,6 +272,10 @@ class _GuardedRedirect(urllib.request.HTTPRedirectHandler):
         return new
 
 _OPENER = urllib.request.build_opener(_GuardedRedirect)
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+_API_OPENER = urllib.request.build_opener(_NoRedirect)
 
 def request(path_q, method="GET", body=None, bootstrap=False):
     errors = []
@@ -281,7 +299,7 @@ def request(path_q, method="GET", body=None, bootstrap=False):
                 headers["Authorization"] = f"Bearer {bearer}"
             req = urllib.request.Request(url, data=b, headers=headers, method=method)
             try:
-                with _OPENER.open(req, timeout=20) as r:
+                with _API_OPENER.open(req, timeout=20) as r:
                     absorb(r.headers.get("x-user"))
                     if r.status != 200:
                         errors.append(f"{host} HTTP {r.status}")
@@ -290,7 +308,7 @@ def request(path_q, method="GET", body=None, bootstrap=False):
                     if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
                         errors.append(f"{host} body too large/deep")
                         continue
-                    root = json_loads_strict(_raw) if _raw.strip() or not bootstrap else {}
+                    root = json_loads_strict(_raw) if ktrim(_raw) or not bootstrap else {}
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -375,13 +393,13 @@ def main():
         _india = __import__("re").compile(r"(?<![A-Za-z0-9_])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9_])")
         def _allowed(x):
             _raw = take16(java_str(x.get("title")), 2000)
-            if not _raw.strip():
+            if not ktrim(_raw):
                 _raw = take16(java_str(x.get("name")), 2000)
-            _t = take16(_raw.strip(), 500)
+            _t = take16(ktrim(_raw), 500)
             if not _t:
                 return False
-            _hay = (_t + " " + take16(take16(java_str(x.get("countryName")), 2000).strip(), 200).lower().replace(".", "")
-                    + " " + take16(take16(java_str(x.get("genre")), 2000).strip(), 1000).lower()).lower()
+            _hay = (_t + " " + take16(ktrim(take16(java_str(x.get("countryName")), 2000)), 200).lower().replace(".", "")
+                    + " " + take16(ktrim(take16(java_str(x.get("genre")), 2000)), 1000).lower()).lower()
             return not _india.search(_hay)
         _seen_c = set(); _cands = []
         for s in subjects_of(d):
@@ -511,7 +529,7 @@ def main():
     # exists to catch schema breakage: a dead endpoint must fail here.
     check_deadline("recommend")
     try:
-        with _OPENER.open(req, timeout=20) as resp:
+        with _API_OPENER.open(req, timeout=20) as resp:
             if resp.status != 200:
                 raise SystemExit(f"FAIL: recommend HTTP {resp.status}")
             _raw = read_capped(resp, 8_388_609)
@@ -527,8 +545,8 @@ def main():
     usable = [i for i in items if clean_id(i.get("id"))
               and clean_id(i.get("id")) != clean_id(sid) and _s(i.get("name")).strip()
               and not india.search((take16(_s(i.get("name")).strip(), 500) + " "
-                                    + take16(take16(_s(i.get("countryName")), 2000).strip(), 200).lower().replace(".", "")
-                                    + " " + take16(take16(_s(i.get("genre")), 2000).strip(), 1000).lower()).lower())]
+                                    + take16(ktrim(take16(_s(i.get("countryName")), 2000)), 200).lower().replace(".", "")
+                                    + " " + take16(ktrim(take16(_s(i.get("genre")), 2000)), 1000).lower()).lower())]
     check(usable, f"recommend movieItems has no usable id/name rows ({len(items)} items)")
 
     print(f"OK series={str(sid)[:20]} dubs={len(dubs)} epRows={len(valid)}/{len(rows)} recs={len(usable)}/{len(items)}")

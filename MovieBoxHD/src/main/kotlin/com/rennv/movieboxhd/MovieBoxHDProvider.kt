@@ -693,7 +693,7 @@ class MovieBoxHDProvider : MainAPI() {
             if (dub.optBoolean("original")) {
                 dubNames[dsid] = dub.optString("lanName").trim().take(100)
                     .takeIf { it.isNotBlank() } ?: dubNames[dsid] ?: "Original"
-            } else if (dsid !in dubNames) {
+            } else if (dsid !in dubNames || dubNames[dsid] == "Original") {
                 dub.optString("lanName").trim().take(100).takeIf { it.isNotBlank() }?.let { dubNames[dsid] = it }
             }
         }
@@ -834,7 +834,17 @@ class MovieBoxHDProvider : MainAPI() {
 
     private fun parseDuration(rawValue: String): Int? {
         val value = rawValue.take(100)
-        if (value.isBlank()) return null
+        if (value.isBlank() || value.trim().startsWith("-")) return null
+        Regex("^(?:(\\d+(?:\\.\\d+)?)\\s*h)?\\s*(?:(\\d+(?:\\.\\d+)?)\\s*m)?\\s*(?:(\\d+)\\s*s)?$", RegexOption.IGNORE_CASE)
+            .find(value.trim())?.let { m ->
+                if (m.groupValues.drop(1).any { it.isNotEmpty() }) {
+                    val secs = (m.groupValues[1].toDoubleOrNull() ?: 0.0) * 3600 +
+                        (m.groupValues[2].toDoubleOrNull() ?: 0.0) * 60 +
+                        (m.groupValues[3].toLongOrNull() ?: 0)
+                    if (secs <= 0) return null
+                    return kotlin.math.ceil(secs / 60).toLong().takeIf { it in 1..100000 }?.toInt()
+                }
+            }
         // "1:30:00" / "90:00" clock form first, then "1h 30m", then plain minutes.
         Regex("^(\\d+):(\\d{1,2})(?::(\\d{1,2}))?$").find(value.trim())?.let { m ->
             val a = m.groupValues[1].toIntOrNull() ?: return null
@@ -924,7 +934,9 @@ class MovieBoxHDProvider : MainAPI() {
                 if (headGroups.firstOrNull() in 0xfec0..0xfeff) return false
                 if (headGroups.size >= 2 && headGroups[0] == 0x2001 && headGroups[1] == 0xdb8) return false
                 if (headGroups.firstOrNull() == 0x100) return false
-                if (headGroups.size >= 2 && headGroups[0] == 0x2001 && headGroups[1] in listOf(0, 2)) return false
+                if (headGroups.firstOrNull() == 0x2001 &&
+                    (headGroups.size == 1 || headGroups[1] in listOf(0, 2))) return false
+                if (headGroups.firstOrNull() == 0x2002 && headGroups.size == 1) return false
                 if (headGroups.firstOrNull() == 0x2002 && headGroups.size >= 2) {
                     val o1 = headGroups[1] shr 8; val o2 = headGroups[1] and 255
                     if (o1 in listOf(0, 10, 127) || (o1 == 172 && o2 in 16..31) ||
@@ -1065,11 +1077,12 @@ class MovieBoxHDProvider : MainAPI() {
         var captionScanned = 0
         val captionSeenAll = mutableSetOf<Pair<String, String>>()
         val captionLinkSeen = mutableSetOf<Pair<String, String>>()
+        val captionTried = mutableSetOf<Pair<String, String>>()
         suspend fun collectFromPlayInfo(sid: String, se: Int, ep: Int) {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
             val streams = ((play.optJSONArray("streams")?.objects() ?: emptyList()) +
                 (play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()))
-                .distinctBy { it.optString("id") + "|" + it.optString("url") + "|" + it.optString("signCookie") + "|" + it.optString("resolutions") }
+                .distinctBy { listOf(it.optString("id"), it.optString("url"), it.optString("signCookie"), it.optString("resolutions")) }
             var streamCount = 0
             streams.forEach { stream ->
                 if (streamCount >= 30 && captionBudget <= 0) return@forEach
@@ -1095,7 +1108,8 @@ class MovieBoxHDProvider : MainAPI() {
                 if (captionWorthy && streamId.isNotBlank() && captionBudget > 0 &&
                     seenSubs.size < 500 && captionScanned < 5000 &&
                     (sid to streamId) !in captionSeenAll &&
-                    (sid to link!!) !in captionLinkSeen) {
+                    (sid to link!!) !in captionLinkSeen &&
+                    captionTried.add(sid to streamId)) {
                     captionBudget--
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
@@ -1184,7 +1198,7 @@ class MovieBoxHDProvider : MainAPI() {
                 if (dub.optBoolean("original")) {
                     dubLabels[sid] = dub.optString("lanName").trim().take(100)
                         .takeIf { it.isNotBlank() } ?: dubLabels[sid] ?: "Original"
-                } else if (sid !in dubLabels) {
+                } else if (sid !in dubLabels || dubLabels[sid] == "Original") {
                     dub.optString("lanName").trim().take(100).takeIf { it.isNotBlank() }?.let { dubLabels[sid] = it }
                 }
             }

@@ -10,6 +10,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -74,10 +75,24 @@ def _java_float(v):
         return "Infinity" if v > 0 else "-Infinity"
     ax = abs(v)
     if ax != 0 and (ax >= 1e7 or ax < 1e-3):
-        m, e = repr(v).split("e")
+        if ax == 5e-324:
+            return "-4.9E-324" if v < 0 else "4.9E-324"
+        r = repr(v)
+        if "e" in r:
+            m, e = r.split("e")
+        else:
+            sign = "-" if v < 0 else ""
+            digits = r.lstrip("-").replace(".", "").rstrip("0") or "0"
+            e = str(int(ax.__floor__()).__str__().__len__() - 1) if ax >= 1 else None
+            if e is None:
+                frac = r.split(".")[1]
+                lead = len(frac) - len(frac.lstrip("0"))
+                e = str(-lead - 1)
+                digits = frac.lstrip("0").rstrip("0")
+            m = sign + digits[0] + ("." + digits[1:] if len(digits) > 1 else ".0")
         if "." not in m:
             m += ".0"
-        return "4.9E-324" if m == "5.0" and int(e) == -324 else f"{m}E{int(e)}"
+        return f"{m}E{int(e)}"
     return repr(v)
 
 
@@ -119,7 +134,7 @@ def java_dumps(v):
     if isinstance(v, (int, float)):
         return java_str(v)
     if isinstance(v, str):
-        return json.dumps(v, ensure_ascii=False).replace("/", "\\/")
+        return re.sub(r"\\u(d[89a-f][0-9a-f]{2})", lambda m: chr(int(m.group(1), 16)), json.dumps(v, ensure_ascii=False).replace("/", "\\/"))
     if isinstance(v, list):
         return "[" + ",".join(java_dumps(x) for x in v) + "]"
     if isinstance(v, dict):
@@ -221,6 +236,10 @@ class _GuardedRedirect(urllib.request.HTTPRedirectHandler):
         return new
 
 _OPENER = urllib.request.build_opener(_GuardedRedirect)
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+_API_OPENER = urllib.request.build_opener(_NoRedirect)
 
 def guarded_open(req, timeout=30):
     check_deadline("guarded_open")
@@ -269,7 +288,7 @@ def request(path, body=None, bootstrap=False):
             if not bootstrap and token[0]:
                 headers["Authorization"] = "Bearer " + token[0]
             try:
-                with _OPENER.open(urllib.request.Request(url, data=b, headers=headers), timeout=30) as r:
+                with _API_OPENER.open(urllib.request.Request(url, data=b, headers=headers), timeout=30) as r:
                     absorb(r.headers.get("x-user"))
                     if r.status != 200:
                         errors.append(f"{host} HTTP {r.status}")
@@ -278,7 +297,7 @@ def request(path, body=None, bootstrap=False):
                     if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
                         errors.append(f"{host} body too large/deep")
                         continue
-                    root = json_loads_strict(_raw) if _raw.strip() or not bootstrap else {}
+                    root = json_loads_strict(_raw) if ktrim(_raw) or not bootstrap else {}
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -345,7 +364,7 @@ def playable(url):
                 _hi = int(_parts[-2], 16); _o1, _o2 = _hi >> 8, _hi & 255
                 if _o1 in (0, 10, 127) or (_o1 == 172 and 16 <= _o2 <= 31) or \
                    (_o1 == 192 and _o2 == 168) or (_o1 == 169 and _o2 == 254) or \
-                   (_o1 == 100 and 64 <= _o2 <= 127) or (_o1 == 198 and _o2 in (18, 19)) or (_o1 == 192 and _o2 == 0) or (_o1 == 192 and _o2 == 2) or (_o1 == 198 and _o2 == 51) or (_o1 == 203 and _o2 == 113) or _o1 >= 224:
+                   (_o1 == 100 and 64 <= _o2 <= 127) or (_o1 == 198 and _o2 in (18, 19)) or (_o1 == 192 and _o2 == 0) or (_o1 == 192 and _o2 == 2) or (_o1 == 198 and _o2 == 51) or (_o1 == 203 and _o2 == 113) or (_o1 == 198 and _o2 == 51) or (_o1 == 203 and _o2 == 113) or _o1 >= 224:
                     return False
         if low6 in ("::1", "0:0:0:0:0:0:0:1", "::") or low6.startswith(("fe8", "fe9", "fea", "feb", "fc", "fd", "ff")):
             return False
@@ -357,7 +376,9 @@ def playable(url):
                 return False
             if _head and _head[0] == 0x100:
                 return False
-            if len(_head) >= 2 and _head[0] == 0x2001 and _head[1] in (0, 2):
+            if _head and _head[0] == 0x2001 and (len(_head) == 1 or _head[1] in (0, 2)):
+                return False
+            if _head and _head[0] == 0x2002 and len(_head) == 1:
                 return False
             if len(_head) >= 2 and _head[0] == 0x2002:
                 _o1, _o2 = _head[1] >> 8, _head[1] & 255
@@ -411,7 +432,7 @@ def playable(url):
                     if _o1 in (0, 10, 127) or (_o1 == 172 and 16 <= _o2 <= 31) or \
                        (_o1 == 192 and _o2 == 168) or (_o1 == 169 and _o2 == 254) or \
                        (_o1 == 100 and 64 <= _o2 <= 127) or (_o1 == 198 and _o2 in (18, 19)) or \
-                       (_o1 == 192 and _o2 == 0) or _o1 >= 224:
+                       (_o1 == 192 and _o2 == 0) or (_o1 == 192 and _o2 == 2) or (_o1 == 198 and _o2 == 51) or (_o1 == 203 and _o2 == 113) or _o1 >= 224:
                         return False
                 if all(v == 0 for v in _exp):
                     return False
@@ -423,7 +444,7 @@ def playable(url):
                     _o1, _o2 = _exp[6] >> 8, _exp[6] & 255
                     if _o1 in (0, 10, 127) or (_o1 == 172 and 16 <= _o2 <= 31) or \
                        (_o1 == 192 and _o2 == 168) or (_o1 == 169 and _o2 == 254) or \
-                       (_o1 == 100 and 64 <= _o2 <= 127) or (_o1 == 198 and _o2 in (18, 19)) or (_o1 == 192 and _o2 == 0) or (_o1 == 192 and _o2 == 2) or (_o1 == 198 and _o2 == 51) or (_o1 == 203 and _o2 == 113) or _o1 >= 224:
+                       (_o1 == 100 and 64 <= _o2 <= 127) or (_o1 == 198 and _o2 in (18, 19)) or (_o1 == 192 and _o2 == 0) or (_o1 == 192 and _o2 == 2) or (_o1 == 198 and _o2 == 51) or (_o1 == 203 and _o2 == 113) or (_o1 == 198 and _o2 == 51) or (_o1 == 203 and _o2 == 113) or _o1 >= 224:
                         return False
             mapped = low6.startswith("::ffff:") or low6.startswith("0:0:0:0:0:ffff:") or \
                 (low6.startswith("::") and len(groups) == 2)
@@ -542,7 +563,7 @@ def web_play(sid, se, ep):
         v = (o or {}).get("detailUrl")
         v = java_str(v)
         seg = take16(v, 2000).split("?")[0].split("#")[0].rstrip("/").split("/")[-1]
-        return seg if seg.strip() and len16(seg) <= 500 else ""
+        return seg if ktrim(seg) and len16(seg) <= 500 else ""
     if not _dp(detail):
         try:
             _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}&detail=1")
@@ -567,7 +588,7 @@ def web_play(sid, se, ep):
     }
     url = f"{WEB}/wefeed-h5api-bff/subject/play?{q}"
     check_deadline("web_play")
-    with _OPENER.open(urllib.request.Request(url, headers=headers), timeout=30) as resp:
+    with _API_OPENER.open(urllib.request.Request(url, headers=headers), timeout=30) as resp:
         if resp.status != 200:
             return {}
         _raw = read_capped(resp, 8_388_609)
