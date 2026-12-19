@@ -854,8 +854,9 @@ class MovieBoxHDProvider : MainAPI() {
         val resourceSids = linkedSetOf(id)
         detail?.optJSONArray("dubs")?.objects()?.forEach { dub ->
             val sid = dub.optString("subjectId")
-            if (sid.isNotBlank() && resourceSids.size < 8) {
+            if (sid.isNotBlank() && sid !in resourceSids && resourceSids.size < 8)
                 resourceSids += sid
+            if (sid in resourceSids) {
                 if (dub.optBoolean("original")) {
                     dubLabels[sid] = dub.optString("lanName").takeIf { it.isNotBlank() } ?: "Original"
                 } else {
