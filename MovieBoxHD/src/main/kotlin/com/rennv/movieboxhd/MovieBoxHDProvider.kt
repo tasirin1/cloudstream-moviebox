@@ -466,16 +466,17 @@ class MovieBoxHDProvider : MainAPI() {
         if (title.isBlank()) throw Exception("MovieBoxHD: title not found (id=$id)")
         val plot = data.optString("description")
         val releaseDate = data.optString("releaseDate")
-        val year = releaseDate.take(4).toIntOrNull()
+        val year = releaseDate.take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
         val tags = data.optString("genre").split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        val poster = data.optJSONObject("cover")?.optString("url")
+        val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { it.startsWith("http") }
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7)
-        val score = data.optString("imdbRatingValue").toDoubleOrNull()?.let { Score.from10(it.toString()) }
+        val score = data.optString("imdbRatingValue").toDoubleOrNull()
+            ?.takeIf { it in 0.0..10.0 }?.let { Score.from10(it.toString()) }
         val actors = data.optJSONArray("staffList")?.objects()
             ?.filter { it.optInt("staffType") == 1 }
             ?.mapNotNull { staff ->
                 staff.optString("name").takeIf { it.isNotBlank() }?.let { n ->
-                    ActorData(Actor(n, staff.optString("avatarUrl")), roleString = staff.optString("character"))
+                    ActorData(Actor(n, staff.optString("avatarUrl").takeIf { it.startsWith("http") }), roleString = staff.optString("character"))
                 }
             }?.distinctBy { it.actor.name } ?: emptyList()
         val recommendations = fetchRecommendations(id)
@@ -576,9 +577,16 @@ class MovieBoxHDProvider : MainAPI() {
 
     private fun parseDuration(value: String): Int? {
         if (value.isBlank()) return null
+        // "1:30:00" / "90:00" clock form first, then "1h 30m", then plain minutes.
+        Regex("^(\\d+):(\\d{1,2})(?::(\\d{1,2}))?$").find(value.trim())?.let { m ->
+            val a = m.groupValues[1].toIntOrNull() ?: return null
+            val b = m.groupValues[2].toIntOrNull() ?: return null
+            return if (m.groupValues[3].isNotEmpty()) a * 60 + b else a
+        }
         Regex("(\\d+)h").find(value)?.let { hours ->
+            val h = hours.groupValues[1].toIntOrNull() ?: return null
             val minutes = Regex("(\\d+)m").find(value)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            return hours.groupValues[1].toInt() * 60 + minutes
+            return h * 60 + minutes
         }
         return Regex("(\\d+)").find(value)?.groupValues?.get(1)?.toIntOrNull()
     }
