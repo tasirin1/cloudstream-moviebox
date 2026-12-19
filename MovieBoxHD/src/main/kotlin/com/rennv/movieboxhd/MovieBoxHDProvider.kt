@@ -489,10 +489,10 @@ class MovieBoxHDProvider : MainAPI() {
     )
 
     private fun JSONObject.allowedContent(strictWestern: Boolean = false): Boolean {
-        val title = optString("title").ifBlank { optString("name") }.trim()
+        val title = optString("title").ifBlank { optString("name") }.take(500).trim()
         if (title.isBlank()) return false
-        val country = optString("countryName").trim().lowercase(Locale.ROOT).replace(".", "")
-        val genre = optString("genre").lowercase(Locale.ROOT)
+        val country = optString("countryName").take(200).trim().lowercase(Locale.ROOT).replace(".", "")
+        val genre = optString("genre").take(1000).lowercase(Locale.ROOT)
         val hay = "$title $country $genre".lowercase(Locale.ROOT)
         // Whole words only: "indiana jones" must not match "india".
         if (indiaRegex.containsMatchIn(hay)) return false
@@ -590,8 +590,8 @@ class MovieBoxHDProvider : MainAPI() {
             }
         }
         val sorted = if (kind == "list") raw.sortedByDescending { it.optString("releaseDate") } else raw
-        val list = sorted.mapNotNull { it.toSearchResponse(onlyType, filterContent = true, strictWestern = strictWestern) }
-            .distinctBy { it.url }.take(200)
+        val list = sorted.asSequence().mapNotNull { it.toSearchResponse(onlyType, filterContent = true, strictWestern = strictWestern) }
+            .distinctBy { it.url }.take(200).toList()
 
         // hasNext from the raw page size: a full page that filters down to
         // empty must not stop pagination.
@@ -603,8 +603,8 @@ class MovieBoxHDProvider : MainAPI() {
             .put("page", page).put("perPage", 20).put("keyword", query)
             .toString()
         val raw = subjectsOf(dataOf("/wefeed-mobile-bff/subject-api/search/v2", "POST", body))
-        val list = raw.mapNotNull { it.toSearchResponse(filterContent = true) }
-            .distinctBy { it.url }.take(200)
+        val list = raw.asSequence().mapNotNull { it.toSearchResponse(filterContent = true) }
+            .distinctBy { it.url }.take(200).toList()
         return list.toNewSearchResponseList(hasNext = (raw.count { it.optString("subjectId").isBlank() } + raw.map { it.optString("subjectId") }.filter { it.isNotBlank() }.distinct().size) >= 20)
     }
 
@@ -685,8 +685,10 @@ class MovieBoxHDProvider : MainAPI() {
         var page = 1
         while (page <= 10) {
             val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(id)}&se=1&ep=1&page=$page") ?: break
-            titleResourceItems += res.optJSONArray("list")?.objects() ?: emptyList()
-            res.optJSONArray("list")?.objects()?.forEach { item ->
+            val pageItems = res.optJSONArray("list")?.objects() ?: emptyList()
+            if (titleResourceItems.size < 10000)
+                titleResourceItems += pageItems.take(10000 - titleResourceItems.size)
+            pageItems.forEach { item ->
                 // Same decode as the fallback episode list: field may be
                 // ep or episode, plain or se*100+ep / se*10000+ep.
                 val rawEp = item.optInt("episode", item.optInt("ep", 0))
@@ -841,22 +843,28 @@ class MovieBoxHDProvider : MainAPI() {
             if (inside.count { it == ':' } < 2 && !inside.contains("::")) return false
             if (inside.contains(":::") || inside.startsWith(":") && !inside.startsWith("::") ||
                 inside.endsWith(":") && !inside.endsWith("::")) return false
-            val low6 = inside.lowercase(Locale.ROOT)
-            if (low6.startsWith("64:ff9b:") || low6.startsWith("64:ff9b:1:")) {
+            var low6 = inside.lowercase(Locale.ROOT)
+            low6 = low6.split(":").joinToString(":") { g ->
+                if (g.isEmpty() || g.contains(".")) g else g.trimStart('0').ifEmpty { "0" }
+            }
+            if (low6.startsWith("64:ff9b:") || low6.startsWith("64:ff9b:1:") ||
+                low6.startsWith("::ffff:0:")) {
                 val tail = low6.substringAfterLast(":")
                 val prev = low6.removeSuffix(":$tail").substringAfterLast(":")
                 val hi = prev.toIntOrNull(16); val lo = tail.toIntOrNull(16)
                 if (hi != null && lo != null) {
                     val o1 = hi shr 8; val o2 = hi and 255
                     if (o1 in listOf(0, 10, 127) || (o1 == 172 && o2 in 16..31) ||
-                        (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254)) return false
+                        (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254) ||
+                        (o1 == 100 && o2 in 64..127) || o1 >= 224) return false
                 }
                 if (tail.contains(".")) {
                     val o = tail.split(".").map { it.toIntOrNull() }
                     if (o.size == 4 && o.all { it != null }) {
                         val oo = o.filterNotNull()
                         if (oo[0] in listOf(0, 10, 127) || (oo[0] == 172 && oo[1] in 16..31) ||
-                            (oo[0] == 192 && oo[1] == 168) || (oo[0] == 169 && oo[1] == 254)) return false
+                            (oo[0] == 192 && oo[1] == 168) || (oo[0] == 169 && oo[1] == 254) ||
+                            (oo[0] == 100 && oo[1] in 64..127) || oo[0] >= 224) return false
                     }
                 }
             }
@@ -870,7 +878,8 @@ class MovieBoxHDProvider : MainAPI() {
                 if (oct.size != 4 || oct.any { it == null || it !in 0..255 }) return false
                 val o = oct.filterNotNull()
                 if (o[0] in listOf(0, 10, 127) || (o[0] == 172 && o[1] in 16..31) ||
-                    (o[0] == 192 && o[1] == 168) || (o[0] == 169 && o[1] == 254)) return false
+                    (o[0] == 192 && o[1] == 168) || (o[0] == 169 && o[1] == 254) ||
+                    (o[0] == 100 && o[1] in 64..127) || o[0] >= 224) return false
             } else {
                 val groups = low6.split(":").filter { it.isNotEmpty() }
                 if (groups.size > 8 || groups.any { it.length > 4 }) return false
@@ -909,7 +918,8 @@ class MovieBoxHDProvider : MainAPI() {
             if (octets[0] == 10 || octets[0] == 127 || octets[0] == 0 ||
                 (octets[0] == 172 && octets[1] in 16..31) ||
                 (octets[0] == 192 && octets[1] == 168) ||
-                (octets[0] == 169 && octets[1] == 254)) return false
+                (octets[0] == 169 && octets[1] == 254) ||
+                (octets[0] == 100 && octets[1] in 64..127) || octets[0] >= 224) return false
         }
         return true
     }
@@ -937,14 +947,15 @@ class MovieBoxHDProvider : MainAPI() {
         val seenLinks = mutableSetOf<String>()
         // Signed (Cookie) variants dedup separately: the same URL first
         // seen plain must not block the signed copy that actually plays.
-        val seenSignedLinks = mutableSetOf<String>()
+        val seenSignedLinks = mutableSetOf<Pair<String, String>>()
         val seenSubs = mutableSetOf<String>()
         // sid -> dub language name, so stream links say which audio they carry.
         val dubLabels = mutableMapOf<String, String>()
         fun dubTag(sid: String) = dubLabels[sid]?.let { " ($it)" } ?: ""
 
         var captionBudget = 60
-        val captionSeenAll = mutableSetOf<String>()
+        val captionSeenAll = mutableSetOf<Pair<String, String>>()
+        val captionLinkSeen = mutableSetOf<Pair<String, String>>()
         suspend fun collectFromPlayInfo(sid: String, se: Int, ep: Int) {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
             val streams = play.optJSONArray("streams")?.objects()
@@ -956,10 +967,10 @@ class MovieBoxHDProvider : MainAPI() {
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) }
                 var sentFresh = false
                 if (link != null) {
-                    val quality = stream.optString("resolutions")
+                    val quality = stream.optString("resolutions").take(200)
                         .split(",").mapNotNull { it.trim().toIntOrNull() }.maxOrNull() ?: 0
                     val cookie = stream.optString("signCookie").takeIf { it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } } ?: ""
-                    val fresh = streamCount < 30 && (if (cookie.isNotBlank()) seenSignedLinks.add("$link|$cookie")
+                    val fresh = streamCount < 30 && (if (cookie.isNotBlank()) seenSignedLinks.add(link to cookie)
                         else seenLinks.add(link))
                     if (fresh) {
                         sentFresh = true
@@ -968,11 +979,13 @@ class MovieBoxHDProvider : MainAPI() {
                         found = true
                     }
                 }
-                val streamId = stream.optString("id")
-                val captionWorthy = sentFresh || (link != null && (link in seenLinks ||
-                    seenSignedLinks.any { it.startsWith("$link|") }))
+                val streamId = stream.optString("id").take(200)
+                val alreadySent = link != null && (link in seenLinks ||
+                    seenSignedLinks.any { it.first == link })
+                val captionWorthy = sentFresh ||
+                    (alreadySent && captionLinkSeen.add(sid to link!!))
                 if (captionWorthy && streamId.isNotBlank() && captionBudget > 0 &&
-                    captionSeenAll.add("$sid|$streamId")) {
+                    captionSeenAll.add(sid to streamId)) {
                     captionBudget--
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
@@ -1032,8 +1045,9 @@ class MovieBoxHDProvider : MainAPI() {
                 }
             }
         }
-        val detailPath = detail?.optString("detailUrl").orEmpty()
+        val detailPath = detail?.optString("detailUrl").orEmpty().take(2000)
             .substringBefore("?").substringBefore("#").trimEnd('/').substringAfterLast("/")
+            .takeIf { it.length <= 500 } ?: ""
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             var webCount = 0
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()?.forEach { stream ->
@@ -1041,7 +1055,7 @@ class MovieBoxHDProvider : MainAPI() {
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
                 // One file, one label: the highest listed resolution. Sending
                 // the same URL once per resolution only fakes quality choices.
-                val quality = stream.optString("resolutions").split(",")
+                val quality = stream.optString("resolutions").take(200).split(",")
                     .mapNotNull { it.trim().toIntOrNull()?.takeIf { q -> q > 0 } }
                     .maxOrNull() ?: 0
                 // series H5 CDN needs movie-box.co Referer; api6 mobile CDN rejects it
@@ -1055,7 +1069,9 @@ class MovieBoxHDProvider : MainAPI() {
 
         var detectorLinks = 0
         detail?.optJSONArray("resourceDetectors")?.objects()?.forEach { detector ->
+            if (detectorLinks >= 2500) return@forEach
             detector.optJSONArray("resolutionList")?.objects()?.forEach { res ->
+                if (detectorLinks >= 2500) return@forEach
                 val resEpisode = res.optInt("episode", res.optInt("ep", 0))
                 val resSeason = res.optInt("se", 0)
                 // Episode may be plain (5), season*100+ep (205) or
@@ -1073,7 +1089,7 @@ class MovieBoxHDProvider : MainAPI() {
             }
             // No episode info on downloadUrl: only trust it for movies,
             // otherwise it can be a different episode's file.
-            val direct = if (episode == 0) detector.optString("downloadUrl").takeIf { isPlayableUrl(it) } else null
+            val direct = if (episode == 0 && detectorLinks < 2500) detector.optString("downloadUrl").takeIf { isPlayableUrl(it) } else null
             if (direct != null && detectorLinks < 2500 && seenLinks.add(direct)) {
                 detectorLinks++
                 callback(newVideoLink(direct, 0, dub = dubTag(id)))
@@ -1128,8 +1144,9 @@ class MovieBoxHDProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         seenSubs: MutableSet<String> = mutableSetOf(),
     ) {
+        if (seenSubs.size >= 500) return
         val url = caption.optString("url").takeIf { isPlayableUrl(it) } ?: return
-        if (seenSubs.size >= 500 || !seenSubs.add(url)) return
+        if (!seenSubs.add(url)) return
         val lang = caption.optString("language").trim().take(100)
             .ifBlank { caption.optString("lanName").trim().take(100) }
             .ifBlank { caption.optString("lan").trim().take(100) }

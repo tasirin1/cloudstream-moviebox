@@ -116,6 +116,15 @@ def json_depth_ok(raw):
         elif ch in "}]": depth -= 1
     return True
 
+
+def clean_id(v):
+    if isinstance(v, bool) or not isinstance(v, (str, int, float)):
+        return None
+    s = str(v).strip()
+    if not s or len(s) > 100 or any(c == "|" or ord(c) <= 32 or ord(c) == 127 for c in s):
+        return None
+    return s
+
 def dicts(v):
     return [x for x in v[:10000] if isinstance(x, dict)] if isinstance(v, list) else []
 
@@ -283,7 +292,7 @@ def main():
         except SystemExit:
             continue
         for s in subjects_of(d):
-            if opt_int(s.get("subjectType"), 1) not in (2, 7) or not s.get("subjectId"):
+            if opt_int(s.get("subjectType"), 1) not in (2, 7) or not clean_id(s.get("subjectId")):
                 continue
             try:
                 cand = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(s['subjectId']))}"))
@@ -297,10 +306,10 @@ def main():
                 continue
             if str(cand.get("subjectId") or "") != str(s["subjectId"]):
                 continue
-            if not any(str(d.get("subjectId") or "").strip() for d in dicts(cand.get("dubs"))):
+            if not any(clean_id(d.get("subjectId")) not in (None, clean_id(s.get("subjectId"))) for d in dicts(cand.get("dubs"))):
                 try:
                     _alt = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(s['subjectId']))}&detail=1"))
-                    if any(str(d.get("subjectId") or "").strip() for d in dicts(_alt.get("dubs"))):
+                    if any(clean_id(d.get("subjectId")) not in (None, clean_id(s.get("subjectId"))) for d in dicts(_alt.get("dubs"))):
                         cand = {**cand, "dubs": _alt["dubs"]}
                 except SystemExit:
                     pass
@@ -308,7 +317,7 @@ def main():
             _seen_d = {str(s["subjectId"])}
             cand_dubs = []
             for _x in dicts(cand.get("dubs")):
-                _dsid = str(_x.get("subjectId") or "")
+                _dsid = clean_id(_x.get("subjectId")) or ""
                 if not _dsid or _dsid in _seen_d:
                     continue
                 _seen_d.add(_dsid)
@@ -387,7 +396,7 @@ def main():
     india = _re.compile(r"\b(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)\b")
     def _s(v):
         return v if isinstance(v, str) else (str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else "")
-    usable = [i for i in items if _s(i.get("id")).strip()
+    usable = [i for i in items if clean_id(i.get("id"))
               and _s(i.get("id")) != str(sid) and _s(i.get("name")).strip()
               and not india.search((str(i.get("name")) + " " + str(i.get("countryName") or "")
                                     + " " + str(i.get("genre") or "")).lower())]

@@ -88,6 +88,15 @@ def json_depth_ok(raw):
         elif ch in "}]": depth -= 1
     return True
 
+
+def clean_id(v):
+    if isinstance(v, bool) or not isinstance(v, (str, int, float)):
+        return None
+    s = str(v).strip()
+    if not s or len(s) > 100 or any(c == "|" or ord(c) <= 32 or ord(c) == 127 for c in s):
+        return None
+    return s
+
 def dicts(v):
     return [x for x in v[:10000] if isinstance(x, dict)] if isinstance(v, list) else []
 
@@ -272,30 +281,31 @@ def playable(url):
                    (o1 == 192 and o2 == 168) or (o1 == 169 and o2 == 254):
                     return False
         rest = authority[close + 1:]
-        if rest and (not rest.startswith(":") or not rest[1:].isdigit() or int(rest[1:]) > 65535):
+        if rest and (not rest.startswith(":") or not rest[1:].isascii() or not rest[1:].isdigit() or len(rest[1:]) > 5 or int(rest[1:]) > 65535):
             return False
     else:
         host = authority.split(":")[0][:-1] if authority.split(":")[0].endswith(".") else authority.split(":")[0]
-        if ":" in authority and (not authority.split(":", 1)[1].isdigit() or int(authority.split(":", 1)[1]) > 65535):
+        if ":" in authority and (not authority.split(":", 1)[1].isascii() or not authority.split(":", 1)[1].isdigit() or len(authority.split(":", 1)[1]) > 5 or int(authority.split(":", 1)[1]) > 65535):
             return False
         if not host or "." not in host:
             return False
         labels = host.split(".")
         if any(not lb or lb.startswith("-") or lb.endswith("-") or
-               any(not (c.isalnum() or c == "-") for c in lb) for lb in labels):
+               any(not ((c.isascii() and c.isalnum()) or c == "-") for c in lb) for lb in labels):
             return False
         if any(lb.lower().startswith("0x") for lb in labels):
             return False
-        if all(lb.isdigit() for lb in labels):
+        if all(lb.isascii() and lb.isdigit() for lb in labels):
             if any(len(lb) > 1 and lb.startswith("0") for lb in labels):
                 return False
-            if len(labels) != 4:
+            if len(labels) != 4 or any(len(lb) > 3 for lb in labels):
                 return False
             octets = [int(lb) for lb in labels]
             if any(o > 255 for o in octets):
                 return False
             if octets[0] in (0, 10, 127) or (octets[0] == 172 and 16 <= octets[1] <= 31) or \
-               (octets[0] == 192 and octets[1] == 168) or (octets[0] == 169 and octets[1] == 254):
+               (octets[0] == 192 and octets[1] == 168) or (octets[0] == 169 and octets[1] == 254) or \
+               (octets[0] == 100 and 64 <= octets[1] <= 127) or octets[0] >= 224:
                 return False
     u = url.lower()
     return not any(m in u for m in (
@@ -420,7 +430,7 @@ if __name__ == "__main__":
                        for r in dicts(d.get("resolutionList")))
                    for d in dicts((o or {}).get("resourceDetectors")))
     def _usable_dubs(o):
-        return any(str(d.get("subjectId") or "").strip() for d in dicts((o or {}).get("dubs")))
+        return any(clean_id(d.get("subjectId")) not in (None, str(SID)) for d in dicts((o or {}).get("dubs")))
     if not detail or not detail.get("detailUrl") or not _usable_det(detail) or not _usable_dubs(detail):
         try:
             _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}&detail=1")
