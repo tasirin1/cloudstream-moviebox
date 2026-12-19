@@ -243,6 +243,8 @@ def range_ok(url, headers=None, _depth=0):
             # A 23s bumper is tiny; a real movie file is not. When the
             # server reports the total size, require a plausible one.
             # 200 (Range ignored): Content-Length is the total size.
+            if len(body) < 65536:
+                return False  # EOF under 64 KB cannot be a movie file
             clen = r.headers.get("Content-Length") or ""
             if r.status == 200 and clen.isdigit() and int(clen) < 1_000_000:
                 return False
