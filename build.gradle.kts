@@ -41,21 +41,6 @@ buildscript {
     }
 }
 
-allprojects {
-    repositories {
-        google()
-        mavenCentral()
-        maven {
-            url = uri("https://jitpack.io")
-            // JitPack only for the GitHub-built deps below; nothing else
-            // may resolve from there.
-            content {
-                includeModule("com.github.Blatzar", "NiceHttp")
-            }
-        }
-    }
-}
-
 fun Project.cloudstream(configuration: CloudstreamExtension.() -> Unit) =
     extensions.getByName<CloudstreamExtension>("cloudstream").configuration()
 
