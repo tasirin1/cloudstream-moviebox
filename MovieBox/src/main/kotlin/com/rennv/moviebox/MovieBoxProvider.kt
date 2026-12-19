@@ -547,7 +547,7 @@ class MovieBoxProvider : MainAPI() {
                 }
             }
         }
-        return ordered to maxOf(ordered.size, maxField, if (resultsTotal > 0 && fieldTotal == resultsTotal) resultsTotal else 0)
+        return ordered to maxOf(ordered.size, maxField, if (resultsTotal > 0 && fieldTotal == resultsTotal && ordered.size >= 20) resultsTotal else 0)
     }
 
     private fun JSONArray.objects(limit: Int = 10000): List<JSONObject> =
@@ -1284,7 +1284,7 @@ class MovieBoxProvider : MainAPI() {
         fun usableDetailPath(o: JSONObject?): Boolean {
             val seg = o?.optString("detailUrl").orEmpty()
                 .substringBefore("?").substringBefore("#").trimEnd('/').substringAfterLast("/")
-            return seg.isNotBlank() && seg.length <= 500
+            return seg.isNotBlank() && seg != "null" && seg.length <= 500
         }
         run {
             // Always merge detail=1 (parity with load): dubs can be split
@@ -1297,7 +1297,7 @@ class MovieBoxProvider : MainAPI() {
                             cur.put("detailUrl", alt.optString("detailUrl"))
                         val mergedDet = org.json.JSONArray()
                         val detSeen = mutableSetOf<Long>()
-                        listOf(cur, alt).forEach { src ->
+                        listOf(alt, cur).forEach { src ->
                             src.optJSONArray("resourceDetectors")?.objects()?.forEach {
                                 fun canonOf(v: Any?): String = when (v) {
                                     is JSONObject -> v.keys().asSequence().sorted().joinToString("|", "{", "}") { k -> "$k=${canonOf(v.opt(k))}" }
