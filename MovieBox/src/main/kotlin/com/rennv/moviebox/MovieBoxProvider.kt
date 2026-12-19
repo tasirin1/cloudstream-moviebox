@@ -1149,10 +1149,10 @@ class MovieBoxProvider : MainAPI() {
         if (labels.any { it.isBlank() || it.startsWith("-") || it.endsWith("-") ||
                 it.any { c -> (!c.isLetterOrDigit() && c != '-') || (c.isDigit() && c !in '0'..'9') } }) return false
         if (labels.any { it.lowercase(Locale.ROOT).startsWith("0x") }) return false
-        if (labels.all { it.all { c -> c.isDigit() } }) {
+        if (labels.size >= 4 && labels.take(4).all { it.all { c -> c.isDigit() } }) {
             if (labels.any { it.length > 1 && it.startsWith("0") }) return false
-            if (labels.size != 4) return false
-            val octets = labels.map { it.toIntOrNull() ?: return false }
+            if (labels.all { it.all { c -> c.isDigit() } } && labels.size != 4) return false
+            val octets = labels.take(4).map { it.toIntOrNull() ?: return false }
             if (octets.any { it !in 0..255 }) return false
             if (octets[0] == 10 || octets[0] == 127 || octets[0] == 0 ||
                 (octets[0] == 172 && octets[1] in 16..31) ||
