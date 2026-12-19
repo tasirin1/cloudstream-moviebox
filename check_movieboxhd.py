@@ -88,7 +88,7 @@ def absorb(x_user):
         token = json_loads_strict(x_user).get("token")
     except Exception:
         return
-    if isinstance(token, (list, dict)): token = json.dumps(token, separators=(",", ":"), ensure_ascii=False)
+    if isinstance(token, (list, dict)): token = java_dumps(token)
     elif isinstance(token, bool): token = "true" if token else "false"
     elif isinstance(token, int): token = java_str(token)
     elif isinstance(token, float):
@@ -162,6 +162,10 @@ def java_dumps(v):
     return "null"
 
 
+def len16(s):
+    return sum(2 if ord(c) > 0xFFFF else 1 for c in s)
+
+
 def take16(s, n):
     out = []
     used = 0
@@ -196,8 +200,8 @@ def clean_id(v):
     if isinstance(v, (list, dict)):
         s = java_dumps(v)
     else:
-        s = java_str(v).strip()
-    if not s or len(s.encode('utf-16-le')) // 2 > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
+        s = java_str(v).strip(' \t\n\r\x0b\x0c\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000')
+    if not s or len16(s) > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
         return None
     return s
 
@@ -518,9 +522,9 @@ def main():
         return java_str(v)
     usable = [i for i in items if clean_id(i.get("id"))
               and clean_id(i.get("id")) != clean_id(sid) and _s(i.get("name")).strip()
-              and not india.search((_s(i.get("name")).strip()[:500] + " "
-                                    + _s(i.get("countryName"))[:2000].strip()[:200].lower().replace(".", "")
-                                    + " " + _s(i.get("genre"))[:2000].strip()[:1000].lower()).lower())]
+              and not india.search((take16(_s(i.get("name")).strip(), 500) + " "
+                                    + take16(take16(_s(i.get("countryName")), 2000).strip(), 200).lower().replace(".", "")
+                                    + " " + take16(take16(_s(i.get("genre")), 2000).strip(), 1000).lower()).lower())]
     check(usable, f"recommend movieItems has no usable id/name rows ({len(items)} items)")
 
     print(f"OK series={str(sid)[:20]} dubs={len(dubs)} epRows={len(valid)}/{len(rows)} recs={len(usable)}/{len(items)}")

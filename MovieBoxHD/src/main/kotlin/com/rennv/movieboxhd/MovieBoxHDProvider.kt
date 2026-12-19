@@ -110,6 +110,7 @@ class MovieBoxHDProvider : MainAPI() {
         private val identityLock = Any()
         private val tokenMutex = Mutex()
         @Volatile private var bootstrapTriedGen = -1
+        @Volatile private var bootstrapTriedAt = 0L
         @Volatile private var bootstrapFailedAt = 0L
         @Volatile private var bootstrapFailedGen = -1
         @Volatile private var bootstrapRoundGen = -1
@@ -376,7 +377,8 @@ class MovieBoxHDProvider : MainAPI() {
             // A bootstrap that succeeds without a token must not be
             // retried by every parallel caller in turn (stampede); a
             // failed/cancelled one must be retryable later.
-            if (bootstrapTriedGen == identityGen) return@withLock null
+            if (bootstrapTriedGen == identityGen &&
+                System.currentTimeMillis() - bootstrapTriedAt < 300_000) return@withLock null
             // A failed bootstrap must not repeat before every request:
             // cool down per generation, identity rotation resets it.
             if (bootstrapFailedGen == identityGen &&
@@ -392,6 +394,7 @@ class MovieBoxHDProvider : MainAPI() {
                 throw e
             }
             bootstrapTriedGen = bootstrapRoundGen
+            bootstrapTriedAt = System.currentTimeMillis()
             synchronized(identityLock) {
                 if (bearerGen == identityGen) bearer else null
             }
@@ -872,7 +875,7 @@ class MovieBoxHDProvider : MainAPI() {
         // 127.0.0.1\@example.com hides the real (private) host behind
         // the @. A plain backslash path separator stays allowed.
         val authSeg = url.substringAfter("://", "").substringBefore("/").substringBefore("?").substringBefore("#")
-        if ('\\' in authSeg && "@" in authSeg.substringAfter('\\')) return false
+        if ("@" in authSeg) return false
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return false
         var authority = url.substringAfter("://", "").substringBefore("/").substringBefore("?").substringBefore("#")
         if ("@" in authority) authority = authority.substringAfterLast("@")
@@ -915,6 +918,16 @@ class MovieBoxHDProvider : MainAPI() {
                 low6.startsWith("fea") || low6.startsWith("feb") ||
                 low6.startsWith("fc") || low6.startsWith("fd") || low6.startsWith("ff")) return false
             if (low6.contains(".")) {
+                val headGroups = low6.split(":").filter { it.isNotEmpty() && !it.contains(".") }
+                    .mapNotNull { it.toIntOrNull(16) }
+                if (headGroups.firstOrNull() in 0xfec0..0xfeff) return false
+                if (headGroups.firstOrNull() == 0x2002 && headGroups.size >= 2) {
+                    val o1 = headGroups[1] shr 8; val o2 = headGroups[1] and 255
+                    if (o1 in listOf(0, 10, 127) || (o1 == 172 && o2 in 16..31) ||
+                        (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254) ||
+                        (o1 == 100 && o2 in 64..127) || (o1 == 198 && o2 in 18..19) ||
+                        (o1 == 192 && o2 == 0) || o1 >= 224) return false
+                }
                 val hexGroups = low6.split(":").filter { it.isNotEmpty() && !it.contains(".") }
                 if (hexGroups.size > 6 || hexGroups.any { it.length > 4 }) return false
                 if (!low6.contains("::") && hexGroups.size != 6) return false
@@ -943,6 +956,10 @@ class MovieBoxHDProvider : MainAPI() {
                 } else vals.filterNotNull()
                 if (expanded.size == 8) {
                     if (expanded[0] in 0xfec0..0xfeff) return false
+                    if (expanded[0] == 0x2001 && expanded[1] == 0xdb8) return false
+                    if (expanded[0] == 0x100 && expanded[1] == 0 && expanded[2] == 0 && expanded[3] == 0) return false
+                    if (expanded[0] == 0x2001 && expanded[1] == 0) return false
+                    if (expanded[0] == 0x2001 && expanded[1] == 2 && expanded[2] == 0) return false
                     if (expanded[0] == 0x2002) {
                         val o1 = expanded[1] shr 8; val o2 = expanded[1] and 255
                         if (o1 in listOf(0, 10, 127) || (o1 == 172 && o2 in 16..31) ||
@@ -987,7 +1004,9 @@ class MovieBoxHDProvider : MainAPI() {
         if (host.isBlank() || host.length > 253 || !host.contains(".")) return false
         val hostLow = host.lowercase(Locale.ROOT)
         if (hostLow == "localhost" || hostLow.endsWith(".localhost") ||
-            hostLow == "localhost.localdomain" || hostLow.endsWith(".localhost.localdomain")) return false
+            hostLow == "localhost.localdomain" || hostLow.endsWith(".localhost.localdomain") ||
+            listOf(".local", ".home.arpa", ".internal", ".onion", ".invalid", ".test", ".example")
+                .any { hostLow.endsWith(it) }) return false
         val labels = host.split(".")
         if (labels.any { it.length > 63 }) return false
         if (labels.any { it.isBlank() || it.startsWith("-") || it.endsWith("-") ||
@@ -1043,8 +1062,9 @@ class MovieBoxHDProvider : MainAPI() {
         val captionLinkSeen = mutableSetOf<Pair<String, String>>()
         suspend fun collectFromPlayInfo(sid: String, se: Int, ep: Int) {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
-            val streams = (play.optJSONArray("streams")?.objects() ?: emptyList()) +
-                (play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList())
+            val streams = ((play.optJSONArray("streams")?.objects() ?: emptyList()) +
+                (play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()))
+                .distinctBy { it.optString("id") + "|" + it.optString("url") }
             var streamCount = 0
             streams.forEach { stream ->
                 if (streamCount >= 30 && captionBudget <= 0) return@forEach

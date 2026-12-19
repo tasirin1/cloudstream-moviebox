@@ -128,6 +128,10 @@ def java_dumps(v):
     return "null"
 
 
+def len16(s):
+    return sum(2 if ord(c) > 0xFFFF else 1 for c in s)
+
+
 def take16(s, n):
     out = []
     used = 0
@@ -172,8 +176,8 @@ def clean_id(v):
         except OverflowError:
             s = "Infinity" if v > 0 else "-Infinity"
     else:
-        s = str(v).strip()
-    if not s or len(s.encode('utf-16-le')) // 2 > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
+        s = java_str(v).strip(' \t\n\r\x0b\x0c\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000')
+    if not s or len16(s) > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
         return None
     return s
 
@@ -309,15 +313,13 @@ def playable(url):
     # case-sensitive there, marker check is on the lowercased URL).
     if not isinstance(url, str):
         return False
-    if len(url.encode('utf-16-le')) // 2 > 8192 or any(ord(c) <= 32 or ord(c) == 127 for c in url):
+    if len16(url) > 8192 or any(ord(c) <= 32 or ord(c) == 127 for c in url):
         return False
     if not (url.lower().startswith("http://") or url.lower().startswith("https://")):
         return False
     authority = url.split("://", 1)[1].split("/")[0].split("?")[0].split("#")[0]
-    if "\\" in authority and "@" in authority.split("\\", 1)[1]:
-        return False
     if "@" in authority:
-        authority = authority.rsplit("@", 1)[1]
+        return False
     if authority.startswith("["):
         close = authority.find("]")
         if close <= 1:
@@ -344,6 +346,16 @@ def playable(url):
         if low6 in ("::1", "0:0:0:0:0:0:0:1", "::") or low6.startswith(("fe8", "fe9", "fea", "feb", "fc", "fd", "ff")):
             return False
         if "." in low6:
+            _head = [int(g, 16) for g in low6.split(":") if g and "." not in g]
+            if _head and 0xfec0 <= _head[0] <= 0xfeff:
+                return False
+            if len(_head) >= 2 and _head[0] == 0x2002:
+                _o1, _o2 = _head[1] >> 8, _head[1] & 255
+                if _o1 in (0, 10, 127) or (_o1 == 172 and 16 <= _o2 <= 31) or \
+                   (_o1 == 192 and _o2 == 168) or (_o1 == 169 and _o2 == 254) or \
+                   (_o1 == 100 and 64 <= _o2 <= 127) or (_o1 == 198 and _o2 in (18, 19)) or \
+                   (_o1 == 192 and _o2 == 0) or _o1 >= 224:
+                    return False
             _hex = [g for g in low6.split(":") if g and "." not in g]
             if len(_hex) > 6 or any(len(g) > 4 for g in _hex):
                 return False
@@ -377,6 +389,12 @@ def playable(url):
                 _exp = _vals
             if len(_exp) == 8:
                 if 0xfec0 <= _exp[0] <= 0xfeff:
+                    return False
+                if _exp[0] == 0x2001 and _exp[1] == 0xdb8:
+                    return False
+                if _exp[0] == 0x100 and _exp[1] == 0 and _exp[2] == 0 and _exp[3] == 0:
+                    return False
+                if _exp[0] == 0x2001 and _exp[1] in (0, 2):
                     return False
                 if _exp[0] == 0x2002:
                     _o1, _o2 = _exp[1] >> 8, _exp[1] & 255
@@ -413,14 +431,14 @@ def playable(url):
         if host.endswith("."):
             host = host[:-1]
         _hl = host.lower()
-        if _hl == "localhost" or _hl.endswith(".localhost") or _hl == "localhost.localdomain" or _hl.endswith(".localhost.localdomain"):
+        if _hl == "localhost" or _hl.endswith(".localhost") or _hl == "localhost.localdomain" or _hl.endswith(".localhost.localdomain") or _hl.endswith((".local", ".home.arpa", ".internal", ".onion", ".invalid", ".test", ".example")):
             return False
         if ":" in authority and (not authority.split(":", 1)[1].isdecimal() or len(authority.split(":", 1)[1].lstrip("0")) > 5 or not 1 <= int(authority.split(":", 1)[1].lstrip("0") or "0") <= 65535):
             return False
-        if not host or len(host.encode('utf-16-le')) // 2 > 253 or "." not in host:
+        if not host or len16(host) > 253 or "." not in host:
             return False
         labels = host.split(".")
-        if any(len(lb.encode('utf-16-le')) // 2 > 63 for lb in labels):
+        if any(len16(lb) > 63 for lb in labels):
             return False
         if any(not lb or lb.startswith("-") or lb.endswith("-") or
                any(not (c.isalpha() or c.isdecimal() or c == "-") for c in lb) for lb in labels):
@@ -514,7 +532,7 @@ def web_play(sid, se, ep):
         v = (o or {}).get("detailUrl")
         v = java_str(v)
         seg = take16(v, 2000).split("?")[0].split("#")[0].rstrip("/").split("/")[-1]
-        return seg if seg.strip() and len(seg.encode('utf-16-le')) // 2 <= 500 else ""
+        return seg if seg.strip() and len16(seg) <= 500 else ""
     if not _dp(detail):
         try:
             _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}&detail=1")
@@ -630,7 +648,13 @@ if __name__ == "__main__":
     streams = dicts(play.get("streams"))
     nested = dicts((play.get("data") or {}).get("streams")) if isinstance(play.get("data"), dict) else []
     streams = streams + nested
-    streams = [st for st in streams if playable(st.get("url"))][:30] or streams[:30]
+    _seen_st = set(); _uniq = []
+    for st in streams:
+        _k = (str(st.get("id")), st.get("url"))
+        if _k in _seen_st:
+            continue
+        _seen_st.add(_k); _uniq.append(st)
+    streams = [st for st in _uniq if playable(st.get("url"))][:30] or _uniq[:30]
     check(streams, "play-info returned no streams (schema changed?)")
     check(any(playable(st.get("url")) for st in streams),
           "play-info streams all bumper/placeholder (no playable stream)")
