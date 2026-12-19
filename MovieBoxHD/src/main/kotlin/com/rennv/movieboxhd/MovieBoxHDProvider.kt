@@ -402,7 +402,7 @@ class MovieBoxHDProvider : MainAPI() {
     }
 
     private fun qualityOf(raw: String): Int =
-        raw.trim().trim('[', ']').take(20000).replace(Regex("\\s*[xX×*]\\s*"), "x").split(',', ';', '|', ' ', '/').mapNotNull { tok ->
+        raw.trim().replace("-", "").replace("_", "").trim('[', ']').take(20000).replace(Regex("\\s*[xX×*]\\s*"), "x").split(',', ';', '|', ' ', '/').mapNotNull { tok ->
             val t = tok.trim().lowercase(Locale.ROOT)
             when {
                 t.startsWith("4k") || t.startsWith("uhd") -> Regex("^(?:uhd|4k)([2-9]\\d{2}|\\d{4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 2160
@@ -728,7 +728,7 @@ class MovieBoxHDProvider : MainAPI() {
         val tags = data.optString("genre").takeIf { !it.trim().let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty().trim().take(1000).split(",", "/", "|", ";", "&").map { it.trim().take(50) }.filter { it.isNotEmpty() && !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.distinctBy { it.lowercase(Locale.ROOT) }.take(20)
         val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: data.optString("cover").takeIf { validHttpUrl(it) }
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7) || data.optString("subjectType").contains("serie", true) || data.optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) || v.equals("tv-show", true) || v.equals("tv_show", true) || v.equals("tv show", true) }
-        val score = data.optString("imdbRatingValue").trim().take(20).let { v -> val n = v.substringBefore("/").substringBefore("%").trim().replace(",", ".").toDoubleOrNull(); if ((v.replace(" ", "").contains("/100") || v.replace(" ", "").contains("/5") || v.contains("%")) && n != null) if (v.replace(" ", "").contains("/5") && !v.replace(" ", "").contains("/100")) n * 2 else n / 10 else n }
+        val score = data.optString("imdbRatingValue").trim().take(20).let { v -> val n = v.substringBefore("/").substringBefore("%").trim().replace(",", ".").toDoubleOrNull(); if ((v.replace(" ", "").contains("/100") || v.replace(" ", "").let { it == "/5" || it.endsWith("/5") } || v.contains("%")) && n != null) if (v.replace(" ", "").let { it == "/5" || it.endsWith("/5") } && !v.replace(" ", "").contains("/100")) n * 2 else n / 10 else n }
             ?.takeIf { it in 0.1..10.0 }?.let { Score.from10(it.toString()) }
         val actors = data.optJSONArray("staffList")?.objects()
             ?.filter { it.optInt("staffType") == 1 }
