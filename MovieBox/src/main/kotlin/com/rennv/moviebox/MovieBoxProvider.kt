@@ -560,7 +560,7 @@ class MovieBoxProvider : MainAPI() {
     )
 
     private val westernRegexes = westernCountries.map { Regex("\\b" + Regex.escape(it) + "\\b") }
-    private val yearRegex = Regex("\\b(19|20)\\d{2}\\b")
+    private val yearRegex = Regex("\\b(18|19|20)\\d{2}\\b")
     private val indiaRegex = Regex(
         "(?<![a-z0-9])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri[ _-]lanka|sri[ _-]lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![a-z0-9])"
     )
@@ -589,7 +589,7 @@ class MovieBoxProvider : MainAPI() {
         val type = if (optInt("subjectType", 1) in listOf(2, 7) || optString("subjectType").contains("serie", true) || optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) || v.equals("tv-show", true) || v.equals("tv_show", true) || v.equals("tv show", true) }) TvType.TvSeries else TvType.Movie
         if (onlyType != null && type != onlyType) return null
         val cover = optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: optString("cover").takeIf { validHttpUrl(it) }
-        val year = Regex("(?<!\\d)(19|20)\\d{2}(?!\\d)").find(optString("releaseDate"))?.value?.toIntOrNull()?.takeIf { it in 1900..2100 }
+        val year = Regex("(?<!\\d)(18|19|20)\\d{2}(?!\\d)").find(optString("releaseDate"))?.value?.toIntOrNull()?.takeIf { it in 1800..2100 }
         return if (type == TvType.TvSeries) newTvSeriesSearchResponse(title, "$id|0|0", type) {
             posterUrl = cover
             this.year = year
@@ -635,7 +635,7 @@ class MovieBoxProvider : MainAPI() {
                 TvType.TvSeries else TvType.Movie
             val poster = item.optString("cover").takeIf { validHttpUrl(it) } ?: item.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) }
             val ryear = yearRegex.find(item.optString("tag").take(500))?.value?.toIntOrNull()
-                ?.takeIf { it in 1900..2100 }
+                ?.takeIf { it in 1800..2100 }
             if (type == TvType.TvSeries) newTvSeriesSearchResponse(rname.take(500), "$rid|0|0", type) {
                 this.posterUrl = poster
                 this.year = ryear
@@ -724,8 +724,8 @@ class MovieBoxProvider : MainAPI() {
         if (title.isBlank()) throw Exception("MovieBox: judul tidak ditemukan (id=$id)")
         val plot = data.optString("description").takeIf { !it.trim().let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty().take(20000)
         val releaseDate = data.optString("releaseDate")
-        val year = Regex("(?<!\\d)(19|20)\\d{2}(?!\\d)").find(releaseDate)?.value?.toIntOrNull()?.takeIf { it in 1900..2100 }
-        val tags = data.optString("genre").takeIf { !it.trim().let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty().trim().take(1000).split(",", "/", "|", ";", "&").map { it.trim().take(50) }.filter { it.isNotEmpty() && !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.distinct().take(20)
+        val year = Regex("(?<!\\d)(18|19|20)\\d{2}(?!\\d)").find(releaseDate)?.value?.toIntOrNull()?.takeIf { it in 1800..2100 }
+        val tags = data.optString("genre").takeIf { !it.trim().let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty().trim().take(1000).split(",", "/", "|", ";", "&").map { it.trim().take(50) }.filter { it.isNotEmpty() && !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.distinctBy { it.lowercase() }.take(20)
         val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: data.optString("cover").takeIf { validHttpUrl(it) }
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7) || data.optString("subjectType").contains("serie", true) || data.optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) || v.equals("tv-show", true) || v.equals("tv_show", true) || v.equals("tv show", true) }
         val score = data.optString("imdbRatingValue").trim().take(20).let { v -> val n = v.substringBefore("/").substringBefore("%").trim().replace(",", ".").toDoubleOrNull(); if ((v.replace(" ", "").contains("/100") || v.contains("%")) && n != null) n / 10 else n }
