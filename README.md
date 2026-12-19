@@ -1,26 +1,58 @@
 # cloudstream-moviebox
 
-CloudStream 3 extension for [moviebox.ph](https://moviebox.ph) (mobile BFF API).
+CloudStream 3 extensions for [moviebox.ph](https://moviebox.ph), talking to
+the same mobile BFF API as the official app (`api*.aoneroom.com`,
+`wefeed-mobile-bff`) plus the web H5 API for series streams.
+
+This is the `tasirin1` fork of
+[Rennvol/cloudstream-moviebox](https://github.com/Rennvol/cloudstream-moviebox),
+maintained for low-end Android TV / STB boxes: `minSdk 21`, so the plugins
+load on Android 6 (API 23) devices where newer plugins (minSdk 26) are
+rejected.
 
 ## Add to CloudStream
 
 Settings → Extensions → Add repository → paste:
 
 ```
-https://raw.githubusercontent.com/Rennvol/cloudstream-moviebox/builds/repo.json
+https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/main/repo.json
 ```
 
-Then install **MovieBox** from the Rennvol MovieBox repo.
+Then install **MovieBoxHD** (recommended) or **MovieBox** from the
+Tasirin MovieBox repo. Both talk to the same backend; MovieBoxHD is the
+one that gets fixes first.
+
+| Plugin | What it is |
+|---|---|
+| MovieBoxHD | Movies & series, home rows matching the web categories, dub (audio language) labels, real episode titles, recommendations |
+| MovieBox | Same provider, kept as a second installable copy |
+
+Content note: titles signalling Indian/Pakistani/etc. origin are filtered
+out of the home rows and search, matching the web categories this fork
+mirrors.
 
 ## Build
 
-Every push to `main` builds the `.cs3` files in GitHub Actions and publishes them
-to the `builds` branch together with `plugins.json` and `repo.json`.
+Every push to `main` builds the `.cs3` files in GitHub Actions and
+publishes them to the `builds` branch together with `plugins.json` and
+`repo.json`. Pull requests build and verify without publishing.
 
-Local build (needs Android SDK + JDK 17):
+Local build (needs Android SDK, JDK 17, Gradle 8.13):
 
 ```
 gradle make makePluginsJson
+```
+
+Changing a provider means bumping its `version` in
+`MovieBox/build.gradle.kts` / `MovieBoxHD/build.gradle.kts` — CI refuses
+to publish a changed `.cs3` under the same version, because CloudStream
+would never offer the update.
+
+Live sanity checks (hit the real API, random device identity per run):
+
+```
+python3 check_movieboxhd.py          # schemas: dubs, episode titles, recommendations
+python3 MovieBoxHD/selfcheck_links.py  # links are real media, not the bumper clip
 ```
 
 ## How it works
@@ -37,6 +69,11 @@ Canonical string fields: `METHOD \n accept \n content-type \n bodyLength \n ts \
 Note: the signing key is **double base64 encoded** — decoding once gives 40 printable
 characters, the real HMAC key is the second decode (30 bytes).
 
+The BFF soft-bans device ids that make too many requests (HTTP 406
+"find no content", 401/441 for a rejected token). The provider uses a
+fresh random device identity per process and rotates it once per request
+on those codes, so long sessions recover without an app restart.
+
 ## Endpoints used
 
 | Purpose | Endpoint |
@@ -48,12 +85,14 @@ characters, the real HMAC key is the second decode (30 bytes).
 | seasons | `GET /wefeed-mobile-bff/subject-api/season-info` |
 | episodes | `GET /wefeed-mobile-bff/subject-api/resource` |
 | streams + subtitles | `GET /wefeed-mobile-bff/subject-api/play-info`, `.../get-stream-captions` |
+| series streams (web H5) | `GET movie-box.co/wefeed-h5api-bff/subject/play` |
+| recommendations (web H5) | `GET h5-api.aoneroom.com/wefeed-h5api-bff/subject/recommend` |
 
 ## Known limits
 
 - Movie links come from `resourceDetectors.resolutionList` (real multi-quality files).
 - Series episodes are served from `/subject-api/resource`. For some titles the API
   answers with a short promo clip unless the account is VIP — that is server side, not
-  a bug in the extension.
+  a bug in the extension. Placeholder/bumper clips are filtered out.
 - Link signatures expire; they are regenerated on every request, so keep the extension
   updated if MovieBox rotates its keys.

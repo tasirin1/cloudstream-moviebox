@@ -43,7 +43,7 @@ subprojects {
 
     cloudstream {
         setRepo("https://github.com/tasirin1/cloudstream-moviebox")
-        authors = listOf("Rennvol")
+        authors = listOf("Rennvol", "tasirin1")
     }
 
     android {
