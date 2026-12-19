@@ -822,7 +822,7 @@ if __name__ == "__main__":
     except SystemExit as e:
         raise SystemExit(f"FAIL: resource: {e}")
     try:
-        _cap = data_of(request(ff"/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId={SERIES_SID}&streamId="))
+        _cap = data_of(request(f"/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId={SERIES_SID}&streamId="))
         check(isinstance(_cap.get("extCaptions"), list), "captions extCaptions missing")
     except SystemExit:
         print("WARN: caption endpoint failed; provider merges three endpoints")
