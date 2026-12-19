@@ -1,9 +1,9 @@
 [
     {
-        "fileHash": "sha256-dfd78ea496e68a8755608608a3e26fd715c507d998174f07c45817aa696c6efd",
+        "fileHash": "sha256-3a1a547fe94cc68eca85157ce5dde0c7412c3bd137d67333cb93785d4ae0a7ca",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/tasirin1/cloudstream-moviebox",
-        "fileSize": 67641,
+        "fileSize": 67816,
         "status": 3,
         "language": "id",
         "authors": [
@@ -14,17 +14,17 @@
             "Movie",
             "TvSeries"
         ],
-        "version": 27,
+        "version": 28,
         "internalName": "MovieBox",
         "description": "MovieBox (movie-box.co) - kategori sama seperti web, label dub, judul episode asli",
         "url": "https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/MovieBox.cs3",
         "name": "MovieBox"
     },
     {
-        "fileHash": "sha256-acc4a5139a6ed67225f79600d8557aed0e23bce745078a0ab35bc1ef725441c3",
+        "fileHash": "sha256-83f09625212571a491091843e45ccd31a4f27fa35da17d0d3b495a8ae24fc453",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/tasirin1/cloudstream-moviebox",
-        "fileSize": 67629,
+        "fileSize": 67848,
         "status": 3,
         "language": "id",
         "authors": [
@@ -35,7 +35,7 @@
             "Movie",
             "TvSeries"
         ],
-        "version": 34,
+        "version": 35,
         "internalName": "MovieBoxHD",
         "description": "MovieBoxHD (movie-box.co) - kategori sama seperti web, label dub, judul episode asli",
         "url": "https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/MovieBoxHD.cs3",
