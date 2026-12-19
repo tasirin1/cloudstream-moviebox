@@ -791,7 +791,7 @@ if __name__ == "__main__":
           "play-info streams all bumper/placeholder (no playable stream)")
     _streamable = any(range_ok(st["url"], {"Cookie": java_str(st.get("signCookie"))} if java_str(st.get("signCookie")).strip() and len(java_str(st.get("signCookie"))) <= 4096 and all(ord(c) == 9 or 32 <= ord(c) <= 126 for c in java_str(st.get("signCookie"))) else None) for st in streams if playable(st.get("url")))
     if not _streamable:
-        for _dub in sorted(dicts(detail.get("dubs")), key=lambda _d: not opt_bool(_d.get("original")))[:7]:
+        for _dub in sorted(dicts(detail.get("dubs")), key=lambda _d: _d.get("original") is not True and java_str(_d.get("original")).lower() != "true")[:7]:
             _dsid = clean_id(_dub.get("subjectId"))
             if not _dsid or _dsid == SID:
                 continue
