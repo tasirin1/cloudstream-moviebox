@@ -68,8 +68,11 @@ def opt_int(v, default=0):
     if isinstance(v, (int, float)):
         if v != v or v in (float("inf"), float("-inf")):
             return default
-        return int(v)
+        # Double.intValue() saturates instead of growing unbounded.
+        return max(-2**31, min(int(v), 2**31 - 1))
     if isinstance(v, str):
+        if "_" in v:
+            return default
         try:
             n = int(v, 10)
         except ValueError:
@@ -117,16 +120,18 @@ def _public(url):
         infos = socket.getaddrinfo(parts.hostname or "", None)
     except Exception:
         return False
-    return bool(infos) and all(ipaddress.ip_address(i[4][0]).is_global for i in infos)
+    return bool(infos) and all(ipaddress.ip_address(i[4][0].split("%")[0]).is_global for i in infos)
 
 class _GuardedRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not _public(newurl):
             raise urllib.error.URLError(f"redirect to non-public host: {newurl}")
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new is not None and urllib.parse.urlsplit(newurl).hostname != urllib.parse.urlsplit(req.full_url).hostname:
+        old_p, new_p = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
+        if new is not None and (new_p.hostname != old_p.hostname
+                or (old_p.scheme == "https" and new_p.scheme == "http")):
             new.headers = {k: v for k, v in new.headers.items()
-                           if k.lower() not in ("authorization", "x-tr-signature", "x-client-token")}
+                           if k.lower() not in ("authorization", "x-tr-signature", "x-client-token", "x-client-info")}
         return new
 
 _OPENER = urllib.request.build_opener(_GuardedRedirect)
@@ -155,7 +160,7 @@ def request(path_q, method="GET", body=None, bootstrap=False):
             try:
                 with _OPENER.open(req, timeout=20) as r:
                     absorb(r.headers.get("x-user"))
-                    root = json.loads(r.read())
+                    root = json.loads(r.read(8_388_609))
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -286,7 +291,7 @@ def main():
     check_deadline("recommend")
     try:
         with _OPENER.open(req, timeout=20) as resp:
-            root = json.loads(resp.read())
+            root = json.loads(resp.read(8_388_609))
         _data = root.get("data") if isinstance(root, dict) else None
         items = dicts(_data.get("movieItems")) if isinstance(_data, dict) else []
     except Exception as e:
