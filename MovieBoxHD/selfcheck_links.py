@@ -206,7 +206,14 @@ def range_ok(url, headers=None):
                 # durations: fetch more and judge segment evidence; a
                 # short first window must not fail a real film either.
                 if b"#EXT-X-STREAM-INF" in body and b"#EXTINF" not in body:
-                    return True  # master: variants judged via other links
+                    # Master playlist: judge the first variant instead
+                    # of trusting the wrapper (bumper masters exist).
+                    text = (body + r.read(65536)).decode("utf-8", "replace")
+                    variant = next((ln.strip() for ln in text.splitlines()
+                                    if ln.strip() and not ln.startswith("#")), "")
+                    if not variant:
+                        return False
+                    return range_ok(urllib.parse.urljoin(url, variant), headers)
                 durs = [float(x) for x in re.findall(rb"#EXTINF:([0-9.]+)", body)]
                 if sum(durs) > 60:
                     return True
