@@ -311,13 +311,13 @@ class MovieBoxHDProvider : MainAPI() {
     // Series streams live on the web H5 API, not on the signed mobile API.
     private suspend fun webPlay(sid: String, se: Int, ep: Int, detailPath: String): JSONObject? {
         if (detailPath.isBlank()) return null
-        val q = "subjectId=$sid&se=$se&ep=$ep&detailPath=$detailPath" +
+        val q = "subjectId=${Uri.encode(sid)}&se=$se&ep=$ep&detailPath=${Uri.encode(detailPath)}" +
             "&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
         val response = try {
             app.get("$WEB_HOST/wefeed-h5api-bff/subject/play?$q", headers = mapOf(
                 "User-Agent" to "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36",
                 "Origin" to WEB_HOST,
-                "Referer" to "$WEB_HOST/movies/$detailPath?id=$sid&type=/movie/detail&detailSe=&detailEp=&lang=en",
+                "Referer" to "$WEB_HOST/movies/${Uri.encode(detailPath)}?id=${Uri.encode(sid)}&type=/movie/detail&detailSe=&detailEp=&lang=en",
                 "Accept" to "application/json",
                 "x-client-info" to "{\"timezone\":\"Asia/Calcutta\"}",
                 "x-request-lang" to "en",
@@ -390,7 +390,7 @@ class MovieBoxHDProvider : MainAPI() {
     /** H5 web recommendations, unsigned. Non-fatal: empty list on any failure. */
     private suspend fun fetchRecommendations(id: String): List<SearchResponse> = try {
         val text = app.get(
-            "https://h5-api.aoneroom.com/wefeed-h5api-bff/subject/recommend?subjectId=$id",
+            "https://h5-api.aoneroom.com/wefeed-h5api-bff/subject/recommend?subjectId=${Uri.encode(id)}",
             headers = mapOf("User-Agent" to "Mozilla/5.0"),
         ).body?.string().orEmpty()
         JSONObject(text).optJSONObject("data")?.optJSONArray("movieItems")?.objects()?.mapNotNull { item ->
@@ -459,7 +459,7 @@ class MovieBoxHDProvider : MainAPI() {
     override suspend fun load(url: String): LoadResponse {
         val raw = url.substringBefore("|")
         val id = Regex("""\d{10,}""").find(raw)?.value ?: raw
-        val root = request("/wefeed-mobile-bff/subject-api/get?subjectId=$id")
+        val root = request("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
         val data = root.optJSONObject("data") ?: root.optJSONObject("subject") ?: JSONObject()
         val titleRaw = data.optString("title").ifBlank { data.optString("name") }
         val title = titleRaw.substringBefore("[").trim()
@@ -509,7 +509,7 @@ class MovieBoxHDProvider : MainAPI() {
         val epTitles = mutableMapOf<String, String>()
         var page = 1
         while (page <= 10) {
-            val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=$id&se=1&ep=1&page=$page") ?: break
+            val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(id)}&se=1&ep=1&page=$page") ?: break
             res.optJSONArray("list")?.objects()?.forEach { item ->
                 val se = item.optInt("se", 0)
                 val ep = item.optInt("ep", 0)
@@ -528,7 +528,7 @@ class MovieBoxHDProvider : MainAPI() {
         val episodes = mutableListOf<Episode>()
         val seen = mutableSetOf<String>()
         for (sid in subjectIds) {
-            val seasons = dataOfOrNull("/wefeed-mobile-bff/subject-api/season-info?subjectId=$sid")
+            val seasons = dataOfOrNull("/wefeed-mobile-bff/subject-api/season-info?subjectId=${Uri.encode(sid)}")
                 ?.optJSONArray("seasons")?.objects() ?: continue
             for (season in seasons) {
                 val se = season.optInt("se", 1)
@@ -547,7 +547,7 @@ class MovieBoxHDProvider : MainAPI() {
             }
         }
         if (episodes.isEmpty()) {
-            val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=$id&se=1&ep=1")
+            val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(id)}&se=1&ep=1")
             val list = res?.optJSONArray("list")?.objects() ?: emptyList()
             for (item in list) {
                 val rawEp = item.optInt("episode", item.optInt("ep", 0))
@@ -609,7 +609,7 @@ class MovieBoxHDProvider : MainAPI() {
         fun dubTag(sid: String) = dubLabels[sid]?.let { " ($it)" } ?: ""
 
         suspend fun collectFromPlayInfo(sid: String, se: Int, ep: Int) {
-            val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=$sid&se=$se&ep=$ep") ?: return
+            val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
             val streams = play.optJSONArray("streams")?.objects()
                 ?: play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()
             streams.forEach { stream ->
@@ -622,11 +622,11 @@ class MovieBoxHDProvider : MainAPI() {
                 }
                 val streamId = stream.optString("id")
                 if (streamId.isNotBlank()) {
-                    (dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=$sid&streamId=$streamId")
+                    (dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=${Uri.encode(sid)}&streamId=${Uri.encode(streamId)}")
                         ?.optJSONArray("extCaptions")?.objects()
-                        ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=$sid&resourceId=$streamId")
+                        ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}")
                             ?.optJSONArray("extCaptions")?.objects()
-                        ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=$sid&resourceId=$streamId&episode=$ep")
+                        ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
                             ?.optJSONArray("extCaptions")?.objects()
                         ?: emptyList()).forEach { captionCallback(it, subtitleCallback, seenSubs) }
                 }
@@ -634,9 +634,9 @@ class MovieBoxHDProvider : MainAPI() {
         }
 
         // 1. Movies (and some series) expose ready-made files here.
-        val detail = dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=$id")
-            ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=$id&detail=1")
-        val detailPath = detail?.optString("detailUrl").orEmpty().substringAfterLast("/")
+        val detail = dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
+            ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")
+        val detailPath = detail?.optString("detailUrl").orEmpty().trimEnd('/').substringAfterLast("/").substringBefore("?")
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()?.forEach { stream ->
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
@@ -690,7 +690,7 @@ class MovieBoxHDProvider : MainAPI() {
             }
         }
         for (sid in resourceSids) {
-            val list = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=$sid&se=$season&ep=$episode")
+            val list = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(sid)}&se=$season&ep=$episode")
                 ?.optJSONArray("list")?.objects() ?: emptyList()
             val wanted = listOf(season * 10000 + episode, season * 100 + episode, episode)
             // Unknown episode (0) is acceptable; a different episode is not.
