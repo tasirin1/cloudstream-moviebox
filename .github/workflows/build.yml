@@ -142,7 +142,7 @@ jobs:
                       if "classes.dex" not in zipped:
                           bad.append(f"{name}: no classes.dex inside")
                       manifest = json.loads(z.read("manifest.json"))
-                  if manifest.get("name") != e.get("name"):
+                      if manifest.get("name") != e.get("name"):
                       bad.append(f"{name}: manifest name {manifest.get('name')}")
                   if manifest.get("version") != e.get("version"):
                       bad.append(f"{name}: manifest version {manifest.get('version')} != {e.get('version')}")
@@ -154,7 +154,6 @@ jobs:
                   # Dex API gate: minSdk 21, STB is API 23. These names
                   # in the dex string pool mean a too-new API slipped in
                   # (putIfAbsent API 24 is the historical example).
-                  dex = z.read("classes.dex") if "classes.dex" in zipped else b""
                   for marker in (b"putIfAbsent", b"java/time/", b"java/util/stream", b"removeIf"):
                       if marker in dex:
                           bad.append(f"{name}: dex references {marker.decode()} (API > 23 risk)")
