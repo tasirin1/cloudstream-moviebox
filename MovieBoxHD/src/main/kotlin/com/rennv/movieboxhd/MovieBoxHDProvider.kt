@@ -1146,6 +1146,7 @@ class MovieBoxHDProvider : MainAPI() {
                 .any { hostLow.endsWith(it) }) return false
         val labels = host.split(".")
         if (labels.any { it.length > 63 }) return false
+        if (labels.last().all { it in '0'..'9' }) return false
         if (labels.any { it.isBlank() || it.startsWith("-") || it.endsWith("-") ||
                 it.any { c -> (!c.isLetterOrDigit() && c != '-') || (c.isDigit() && c !in '0'..'9') } }) return false
         if (labels.any { it.lowercase(Locale.ROOT).startsWith("0x") }) return false
