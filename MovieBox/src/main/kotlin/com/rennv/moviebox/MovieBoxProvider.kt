@@ -701,7 +701,7 @@ class MovieBoxProvider : MainAPI() {
         val id = if (raw.contains("://") || raw.contains("/"))
             Regex("""\d{10,}""").find(raw)?.value ?: raw else raw
         val root = request("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
-        val data = root.optJSONObject("data")?.takeIf { (it.optString("title").isNotBlank() && it.optString("title").trim() != "null") || (it.optString("name").isNotBlank() && it.optString("name").trim() != "null") }
+        val data = root.optJSONObject("data")?.takeIf { (it.optString("title").isNotBlank() && !it.optString("title").trim().equals("null", true)) || (it.optString("name").isNotBlank() && !it.optString("name").trim().equals("null", true)) }
             ?: root.optJSONObject("subject") ?: root.optJSONObject("data") ?: JSONObject()
         (if (data === root.optJSONObject("subject")) root.optJSONObject("data") else root.optJSONObject("subject"))?.let { subj ->
             if (subj !== data) {
@@ -722,10 +722,10 @@ class MovieBoxProvider : MainAPI() {
             trimmedTitle.substringBeforeLast(" [") else trimmedTitle).trim()
             .ifBlank { trimmedTitle }
         if (title.isBlank()) throw Exception("MovieBox: judul tidak ditemukan (id=$id)")
-        val plot = data.optString("description").takeIf { it.trim() != "null" }.orEmpty().take(20000)
+        val plot = data.optString("description").takeIf { !it.trim().equals("null", true) }.orEmpty().take(20000)
         val releaseDate = data.optString("releaseDate")
         val year = Regex("(19|20)\\d{2}").find(releaseDate)?.value?.toIntOrNull()?.takeIf { it in 1900..2100 }
-        val tags = data.optString("genre").takeIf { it.trim() != "null" }.orEmpty().trim().take(1000).split(",", "/", "|").map { it.trim().take(50) }.filter { it.isNotEmpty() }.take(20)
+        val tags = data.optString("genre").takeIf { !it.trim().equals("null", true) }.orEmpty().trim().take(1000).split(",", "/", "|").map { it.trim().take(50) }.filter { it.isNotEmpty() }.take(20)
         val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: data.optString("cover").takeIf { validHttpUrl(it) }
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7) || data.optString("subjectType").contains("serie", true) || data.optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) }
         val score = data.optString("imdbRatingValue").trim().take(20).let { v -> val n = v.substringBefore("/").trim().replace(",", ".").toDoubleOrNull(); if (v.contains("/100") && n != null) n / 10 else n }
