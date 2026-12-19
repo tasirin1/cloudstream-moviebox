@@ -2,7 +2,7 @@ version = 21
 
 cloudstream {
     language = "id"
-    description = "MovieBox (moviebox.ph) - movies and series, multi audio"
+    description = "MovieBox (moviebox.ph) - kategori sama web, label dub, judul episode asli"
     authors = listOf("Rennvol", "tasirin1")
 
     /**

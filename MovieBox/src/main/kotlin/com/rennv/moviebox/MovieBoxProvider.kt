@@ -111,6 +111,7 @@ class MovieBoxProvider : MainAPI() {
         private val tokenMutex = Mutex()
         @Volatile private var bootstrapTriedGen = -1
         @Volatile private var identityGen = 0
+        @Volatile private var bearerGen = -1
 
         /** Rotate only if nobody else already did for this generation. */
         private fun rotateIdentityIf(gen: Int) {
@@ -119,6 +120,7 @@ class MovieBoxProvider : MainAPI() {
                 identityGen++
                 clientInfo = newClientInfo()
                 bearer = null
+                bearerGen = -1
             }
         }
     }
@@ -219,11 +221,14 @@ class MovieBoxProvider : MainAPI() {
         // ponytail: one identity rotation per call; if the fresh id is banned too, surface the error.
         for (round in 0..1) {
             var banHit = false
-            val authToken = if (!bootstrap) currentToken() else null
-            // Snapshot identity for the whole round: headers and any
-            // absorbed token stay paired even if another call rotates.
-            val gen = identityGen
-            val info = clientInfo
+            if (!bootstrap) currentToken()
+            // Atomic snapshot: gen/info/token are read under the same
+            // lock rotation writes under, and the token is only used
+            // when it was earned by this exact identity generation.
+            val (gen, info, authToken) = synchronized(identityLock) {
+                Triple(identityGen, clientInfo,
+                    if (!bootstrap && bearerGen == identityGen) bearer else null)
+            }
             for (host in HOSTS) {
                 val url = host + pathWithQuery
                 val ts = System.currentTimeMillis()
@@ -266,7 +271,12 @@ class MovieBoxProvider : MainAPI() {
                     lastError = "HTTP 200 with non-JSON body from $host"
                     continue
                 }
-                lastError = "HTTP ${response.code}: ${(response.body?.string() ?: "").take(200)}"
+                val errBody = try {
+                    (response.body?.string() ?: "").take(200)
+                } catch (_: Exception) {
+                    ""
+                }
+                lastError = "HTTP ${response.code}: $errBody"
                 // 406 = device soft-ban, 401/441 = token rejected: rotate and retry once.
                 if (response.code in listOf(401, 406, 441)) { banHit = true; break }
                 // Any other failure may be host-specific (regional 404,
@@ -298,7 +308,10 @@ class MovieBoxProvider : MainAPI() {
         try {
             JSONObject(xUser).optString("token").takeIf { it.isNotBlank() }?.let { token ->
                 synchronized(identityLock) {
-                    if (identityGen == gen) bearer = token
+                    if (identityGen == gen) {
+                        bearer = token
+                        bearerGen = gen
+                    }
                 }
             }
         } catch (_: Exception) {
@@ -306,17 +319,25 @@ class MovieBoxProvider : MainAPI() {
     }
 
     private suspend fun currentToken(): String? {
-        bearer?.let { return it }
+        synchronized(identityLock) {
+            if (bearerGen == identityGen) bearer?.let { return it }
+        }
         // One bootstrap at a time: parallel main-page rows share the result
         // instead of stampeding the BFF and tripping the soft-ban.
         return tokenMutex.withLock {
-            bearer?.let { return@withLock it }
-            // A bootstrap that returns no token must not be retried by
-            // every parallel caller in turn (soft-ban stampede).
+            synchronized(identityLock) {
+                if (bearerGen == identityGen) bearer?.let { return@withLock it }
+            }
+            // A bootstrap that succeeds without a token must not be
+            // retried by every parallel caller in turn (stampede); a
+            // failed/cancelled one must be retryable later.
             if (bootstrapTriedGen == identityGen) return@withLock null
-            bootstrapTriedGen = identityGen
+            val gen = identityGen
             request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap = true)
-            bearer
+            bootstrapTriedGen = gen
+            synchronized(identityLock) {
+                if (bearerGen == identityGen) bearer else null
+            }
         }
     }
 
@@ -437,7 +458,9 @@ class MovieBoxProvider : MainAPI() {
                 .put("genre", item.optString("genre"))
             if (!probe.allowedContent()) return@mapNotNull null
             val st = item.optString("subjectType")
-            val type = if (st.contains("serie", ignoreCase = true) || st.contains("tv", ignoreCase = true)) TvType.TvSeries else TvType.Movie
+            val type = if (item.optInt("subjectType", 1) in listOf(2, 7) ||
+                st.contains("serie", ignoreCase = true) || st.contains("tv", ignoreCase = true))
+                TvType.TvSeries else TvType.Movie
             val poster = item.optString("cover").takeIf { it.startsWith("http://") || it.startsWith("https://") }
             val ryear = Regex("\\b(19|20)\\d{2}\\b").find(item.optString("tag"))?.value?.toIntOrNull()
                 ?.takeIf { it in 1900..2100 }
@@ -486,7 +509,7 @@ class MovieBoxProvider : MainAPI() {
 
         // hasNext from the raw page size: a full page that filters down to
         // empty must not stop pagination.
-        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = raw.size >= 20)
+        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = raw.distinctBy { it.optString("subjectId").ifBlank { it.optString("title") } }.size >= 20)
     }
 
     override suspend fun search(query: String, page: Int): SearchResponseList {
@@ -496,7 +519,7 @@ class MovieBoxProvider : MainAPI() {
         val raw = subjectsOf(dataOf("/wefeed-mobile-bff/subject-api/search/v2", "POST", body))
         val list = raw.mapNotNull { it.toSearchResponse(filterContent = true) }
             .distinctBy { it.url }
-        return list.toNewSearchResponseList(hasNext = raw.size >= 20)
+        return list.toNewSearchResponseList(hasNext = raw.distinctBy { it.optString("subjectId").ifBlank { it.optString("title") } }.size >= 20)
     }
 
     override suspend fun load(url: String): LoadResponse {
@@ -549,7 +572,10 @@ class MovieBoxProvider : MainAPI() {
         data.optJSONArray("dubs")?.objects()?.forEach { dub ->
             val dsid = dub.optString("subjectId").takeIf { it.isNotBlank() } ?: return@forEach
             if (dsid !in subjectIds && subjectIds.size < 8) subjectIds += dsid
-            if (!dub.optBoolean("original")) {
+            if (dub.optBoolean("original")) {
+                if (dsid != id) dubNames[dsid] =
+                    dub.optString("lanName").takeIf { it.isNotBlank() } ?: "Original"
+            } else {
                 dub.optString("lanName").takeIf { it.isNotBlank() }?.let { dubNames[dsid] = it }
             }
         }
@@ -564,7 +590,8 @@ class MovieBoxProvider : MainAPI() {
                 val se = item.optInt("se", 0)
                 val ep = item.optInt("ep", 0)
                 val t = item.optString("title").takeIf { it.isNotBlank() } ?: return@forEach
-                if (se > 0 && ep > 0 && "$se|$ep" !in epTitles) epTitles["$se|$ep"] = t
+                if (se in 1..100 && ep in 1..10000 && epTitles.size < 10000 &&
+                    "$se|$ep" !in epTitles) epTitles["$se|$ep"] = t
             }
             if (res.optJSONObject("pager")?.optBoolean("hasMore") != true) break
             page++
@@ -602,22 +629,27 @@ class MovieBoxProvider : MainAPI() {
         if (episodes.isEmpty()) {
             val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(id)}&se=1&ep=1")
             val list = res?.optJSONArray("list")?.objects() ?: emptyList()
-            for (item in list) {
+            for (item in list.take(10000)) {
                 val rawEp = item.optInt("episode", item.optInt("ep", 0))
                 if (rawEp <= 0) continue
                 val itemSe = item.optInt("se", 0)
-                // Encoded forms: se*10000+ep / se*100+ep. A plain
-                // multiple of 100 (episode 100) must not decode to ep 0,
-                // which loadLinks would treat as a movie.
+                // Encoded forms: se*10000+ep / se*100+ep, only when the
+                // decoded remainder is a real episode. Plain multiples
+                // of 100 (episode 100, also with se present) stay plain:
+                // ep 0 would make loadLinks treat it as a movie.
                 val se: Int
                 val ep: Int
                 when {
-                    itemSe > 0 -> { se = itemSe; ep = if (rawEp >= 100 && rawEp / 100 == itemSe) rawEp % 100 else rawEp }
+                    itemSe > 0 && rawEp >= 10000 && rawEp / 10000 == itemSe && rawEp % 10000 != 0 ->
+                        { se = itemSe; ep = rawEp % 10000 }
+                    itemSe > 0 && rawEp >= 100 && rawEp / 100 == itemSe && rawEp % 100 != 0 ->
+                        { se = itemSe; ep = rawEp % 100 }
+                    itemSe > 0 -> { se = itemSe; ep = rawEp }
                     rawEp >= 10000 && rawEp % 10000 != 0 -> { se = rawEp / 10000; ep = rawEp % 10000 }
                     rawEp >= 100 && rawEp % 100 != 0 -> { se = rawEp / 100; ep = rawEp % 100 }
                     else -> { se = 1; ep = rawEp }
                 }
-                if (ep <= 0) continue
+                if (se !in 1..100 || ep !in 1..10000) continue
                 val key = "$id|$se|$ep"
                 if (!seen.add(key)) continue
                 episodes += newEpisode(key, { this.season = se; this.episode = ep; this.name = epName(id, se, ep) }, false)
@@ -647,12 +679,13 @@ class MovieBoxProvider : MainAPI() {
             val total = if (m.groupValues[3].isNotEmpty()) a.toLong() * 60 + b else a.toLong()
             return total.takeIf { it in 0..100000 }?.toInt()
         }
-        Regex("(\\d+)\\s*h", RegexOption.IGNORE_CASE).find(value)?.let { hours ->
-            val h = hours.groupValues[1].toLongOrNull() ?: return null
+        Regex("(\\d+(?:\\.\\d+)?)\\s*h", RegexOption.IGNORE_CASE).find(value)?.let { hours ->
+            val h = hours.groupValues[1].toDoubleOrNull() ?: return null
             val minutes = Regex("(\\d+)\\s*m", RegexOption.IGNORE_CASE).find(value)?.groupValues?.get(1)?.toLongOrNull() ?: 0
-            return (h * 60 + minutes).takeIf { it in 0..100000 }?.toInt()
+            return (h * 60 + minutes).toLong().takeIf { it in 0..100000 }?.toInt()
         }
-        return Regex("(\\d+)").find(value)?.groupValues?.get(1)?.toIntOrNull()
+        return Regex("(\\d+)").find(value)?.groupValues?.get(1)?.toLongOrNull()
+            ?.takeIf { it in 0..100000 }?.toInt()
     }
 
     private fun isPlayableUrl(url: String): Boolean {
@@ -671,8 +704,9 @@ class MovieBoxProvider : MainAPI() {
     ): Boolean {
         val parts = data.split("|")
         val id = parts[0]
-        val season = parts.getOrNull(1)?.toIntOrNull() ?: 0
-        val episode = parts.getOrNull(2)?.toIntOrNull() ?: 0
+        // Sanitize: season*10000 below must never overflow Int.
+        val season = (parts.getOrNull(1)?.toIntOrNull() ?: 0).coerceIn(0, 100)
+        val episode = (parts.getOrNull(2)?.toIntOrNull() ?: 0).coerceIn(0, 10000)
         var found = false
         val seenLinks = mutableSetOf<String>()
         val seenSubs = mutableSetOf<String>()
@@ -682,7 +716,8 @@ class MovieBoxProvider : MainAPI() {
 
         suspend fun collectFromPlayInfo(sid: String, se: Int, ep: Int) {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
-            val streams = play.optJSONArray("streams")?.objects()?.takeIf { it.isNotEmpty() }
+            val streams = play.optJSONArray("streams")?.objects()
+                ?.takeIf { list -> list.any { isPlayableUrl(it.optString("url")) } }
                 ?: play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()
             streams.forEach { stream ->
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
@@ -697,9 +732,9 @@ class MovieBoxProvider : MainAPI() {
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
                     (dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=${Uri.encode(sid)}&streamId=${Uri.encode(streamId)}")
-                        ?.optJSONArray("extCaptions")?.objects()?.takeIf { it.isNotEmpty() }
+                        ?.optJSONArray("extCaptions")?.objects()?.takeIf { list -> list.any { it.optString("url").startsWith("http") } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}")
-                            ?.optJSONArray("extCaptions")?.objects()?.takeIf { it.isNotEmpty() }
+                            ?.optJSONArray("extCaptions")?.objects()?.takeIf { list -> list.any { it.optString("url").startsWith("http") } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
                             ?.optJSONArray("extCaptions")?.objects()
                         ?: emptyList()).forEach { captionCallback(it, subtitleCallback, seenSubs) }
@@ -709,10 +744,26 @@ class MovieBoxProvider : MainAPI() {
 
         // 1. Movies (and some series) expose ready-made files here.
         var detail = dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
-        if (detail == null || (detail.optString("detailUrl").isBlank() &&
-                (detail.optJSONArray("resourceDetectors")?.length() ?: 0) == 0)) {
+        if (detail == null || detail.optString("detailUrl").isBlank() ||
+            (detail.optJSONArray("resourceDetectors")?.length() ?: 0) == 0) {
+            // Merge, don't replace: keep whichever fields the first
+            // response already had (detectors or detailUrl).
             dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")
-                ?.let { detail = it }
+                ?.let { alt ->
+                    val cur = detail
+                    detail = if (cur == null) alt else {
+                        if (cur.optString("detailUrl").isBlank() &&
+                            alt.optString("detailUrl").isNotBlank())
+                            cur.put("detailUrl", alt.optString("detailUrl"))
+                        if ((cur.optJSONArray("resourceDetectors")?.length() ?: 0) == 0 &&
+                            (alt.optJSONArray("resourceDetectors")?.length() ?: 0) > 0)
+                            cur.put("resourceDetectors", alt.optJSONArray("resourceDetectors"))
+                        if ((cur.optJSONArray("dubs")?.length() ?: 0) == 0 &&
+                            (alt.optJSONArray("dubs")?.length() ?: 0) > 0)
+                            cur.put("dubs", alt.optJSONArray("dubs"))
+                        cur
+                    }
+                }
         }
         // Dub labels first: webPlay/detector links below use them too.
         val resourceSids = linkedSetOf(id)
@@ -727,7 +778,6 @@ class MovieBoxProvider : MainAPI() {
                 }
             }
         }
-        if (resourceSids.size > 1 && id !in dubLabels) dubLabels[id] = "Original"
         val detailPath = detail?.optString("detailUrl").orEmpty().trimEnd('/').substringAfterLast("/").substringBefore("?")
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()?.forEach { stream ->
@@ -821,13 +871,23 @@ class MovieBoxProvider : MainAPI() {
         subtitleCallback(newSubtitleFile(lang, url))
     }
 
+    private fun linkTypeOf(url: String, infer: Boolean = false): ExtractorLinkType {
+        // Path only, case-insensitive: query strings must not fake a type.
+        val path = url.substringBefore("?").substringBefore("#").lowercase(Locale.ROOT)
+        return when {
+            path.endsWith(".mpd") -> ExtractorLinkType.DASH
+            path.endsWith(".m3u8") -> ExtractorLinkType.M3U8
+            path.endsWith(".mp4") || path.endsWith(".mkv") -> ExtractorLinkType.VIDEO
+            infer -> INFER_TYPE
+            else -> ExtractorLinkType.VIDEO
+        }
+    }
+
     private suspend fun newVideoLink(url: String, quality: Int, headers: Map<String, String> = emptyMap(), dub: String = "") = newExtractorLink(
         source = name,
         name = "$name ${if (quality > 0) "${quality}p" else "auto"}$dub",
         url = url,
-        type = if (url.contains(".mpd")) ExtractorLinkType.DASH
-        else if (url.contains(".m3u8")) ExtractorLinkType.M3U8
-        else ExtractorLinkType.VIDEO,
+        type = linkTypeOf(url),
     ) {
         // api6 CDN 429s with Referer; H5 series CDN requires movie-box.co Referer.
         this.quality = if (quality > 0) quality else Qualities.Unknown.value
@@ -838,10 +898,7 @@ class MovieBoxProvider : MainAPI() {
         source = name,
         name = "$name stream ${if (quality > 0) "${quality}p" else ""}$dub".trim(),
         url = url,
-        type = if (url.contains(".mpd")) ExtractorLinkType.DASH
-        else if (url.contains(".m3u8")) ExtractorLinkType.M3U8
-        else if (url.contains(".mp4") || url.contains(".mkv")) ExtractorLinkType.VIDEO
-        else INFER_TYPE,
+        type = linkTypeOf(url, infer = true),
     ) {
         this.quality = if (quality > 0) quality else Qualities.Unknown.value
         if (signCookie.isNotBlank()) this.headers = mapOf("Cookie" to signCookie)
