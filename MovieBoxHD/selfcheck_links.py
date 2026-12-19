@@ -6,7 +6,7 @@ rotation on soft-ban (401/406/441), same playable-URL filter. Failures
 raise SystemExit with the actual host/status, never a bare assert.
 """
 import argparse, re
-import base64
+import base64, codecs
 import hashlib
 import hmac
 import json
@@ -22,8 +22,26 @@ import uuid
 DEADLINE = None  # set in main guard
 
 def _reject_const(x): raise ValueError(x)
+def decode_body(raw):
+    if raw.startswith(codecs.BOM_UTF32_LE) or raw.startswith(codecs.BOM_UTF32_BE):
+        return raw.decode("utf-32", "replace")
+    if raw.startswith(codecs.BOM_UTF16_LE) or raw.startswith(codecs.BOM_UTF16_BE):
+        return raw.decode("utf-16", "replace")
+    return raw.decode("utf-8-sig", "replace")
+
 def json_loads_strict(t):
-    return json.loads(t, parse_constant=_reject_const)
+    if isinstance(t, bytes):
+        t = decode_body(t)
+    try:
+        return json.loads(t, parse_constant=_reject_const)
+    except Exception:
+        try:
+            obj, _ = json.JSONDecoder(parse_constant=_reject_const).raw_decode(t.lstrip())
+            return obj
+        except Exception:
+            obj, _ = json.JSONDecoder(parse_constant=_reject_const).raw_decode(t.lstrip().replace("'", chr(34)))
+            return obj
+
 
 def check_deadline(where):
     if DEADLINE and time.monotonic() > DEADLINE:
@@ -307,7 +325,7 @@ def request(path, body=None, bootstrap=False):
                     if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
                         errors.append(f"{host} body too large/deep")
                         continue
-                    root = json_loads_strict(_raw.decode("utf-8", "replace")) if ktrim(_raw.decode("utf-8", "replace")) or not bootstrap else {}
+                    root = json_loads_strict(decode_body(_raw)) if ktrim(decode_body(_raw)) or not bootstrap else {}
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -592,7 +610,7 @@ def range_ok(url, headers=None, _depth=0):
 
 def web_play(sid, se, ep):
     root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}")
-    detail = next((root[k] for k in ("data","subject") if isinstance(root.get(k), dict) and root[k]), None) if isinstance(root, dict) else None
+    detail = next((root[k] for k in ("data","subject") if isinstance(root.get(k), dict) and any(_kk in root[k] and java_str(root[k][_kk]).strip() not in ("", "{}", "[]") for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(root, dict) else None
     detail = detail if isinstance(detail, dict) else {}
     def _dp(o):
         v = (o or {}).get("detailUrl")
@@ -602,7 +620,7 @@ def web_play(sid, se, ep):
     if not _dp(detail):
         try:
             _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}&detail=1")
-            _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict) and _alt_root[k]), None) if isinstance(_alt_root, dict) else None
+            _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict) and any(_kk in _alt_root[k] and java_str(_alt_root[k][_kk]).strip() not in ("", "{}", "[]") for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(_alt_root, dict) else None
             if isinstance(_alt, dict) and _dp(_alt):
                 detail = {**detail, "detailUrl": _alt["detailUrl"]}
         except SystemExit:
@@ -627,7 +645,7 @@ def web_play(sid, se, ep):
         if resp.status != 200:
             return {}
         _raw = read_capped(resp, 8_388_609)
-        root = json_loads_strict(_raw.decode("utf-8", "replace")) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
+        root = json_loads_strict(decode_body(_raw)) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
     return root if isinstance(root, dict) else {}
 
 
@@ -642,7 +660,7 @@ if __name__ == "__main__":
     if not token[0]:
         print("WARN: no guest token from bootstrap; provider continues tokenless")
     _root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}")
-    detail = next((_root[k] for k in ("data","subject") if isinstance(_root.get(k), dict) and _root[k]), None) if isinstance(_root, dict) else None
+    detail = next((_root[k] for k in ("data","subject") if isinstance(_root.get(k), dict) and any(_kk in _root[k] and java_str(_root[k][_kk]).strip() not in ("", "{}", "[]") for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(_root, dict) else None
     detail = detail if isinstance(detail, dict) else {}
     def _usable_det(o):
         _usable_scanned = [0]
@@ -663,7 +681,7 @@ if __name__ == "__main__":
             _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}&detail=1")
         except SystemExit:
             _alt_root = {}
-        _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict) and _alt_root[k]), None) if isinstance(_alt_root, dict) else None
+        _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict) and any(_kk in _alt_root[k] and java_str(_alt_root[k][_kk]).strip() not in ("", "{}", "[]") for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(_alt_root, dict) else None
         if isinstance(_alt, dict):
             if not detail.get("detailUrl") and _alt.get("detailUrl"):
                 detail["detailUrl"] = _alt["detailUrl"]
@@ -685,7 +703,7 @@ if __name__ == "__main__":
                 if playable(r.get(key)):
                     real.append(r[key])
                     break
-        if _scanned <= 20000 and playable(d.get("downloadUrl")):
+        if _scanned < 20000 and playable(d.get("downloadUrl")):
             real.append(d["downloadUrl"])
     real = list(dict.fromkeys(real))[:2500]
     check(real, "no real detector links")
@@ -707,7 +725,7 @@ if __name__ == "__main__":
         # Provider only gets healthier if Referer stops being rejected.
         print("WARN: Referer no longer rejected; provider header policy can be revisited")
     _play_root = request(f"/wefeed-mobile-bff/subject-api/play-info?subjectId={SID}&se=0&ep=0")
-    play = next((_play_root[k] for k in ("data","subject") if isinstance(_play_root.get(k), dict) and _play_root[k]), None) if isinstance(_play_root, dict) else None
+    play = next((_play_root[k] for k in ("data","subject") if isinstance(_play_root.get(k), dict) and any(_kk in _play_root[k] and java_str(_play_root[k][_kk]).strip() not in ("", "{}", "[]") for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(_play_root, dict) else None
     play = play if isinstance(play, dict) else {}
     streams = dicts(play.get("streams"))
     nested = dicts((play.get("data") or {}).get("streams")) if isinstance(play.get("data"), dict) else []

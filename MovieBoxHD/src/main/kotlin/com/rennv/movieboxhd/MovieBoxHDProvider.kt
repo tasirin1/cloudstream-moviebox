@@ -403,8 +403,8 @@ class MovieBoxHDProvider : MainAPI() {
 
     private suspend fun dataOf(pathWithQuery: String, method: String = "GET", body: String? = null): JSONObject? {
         val root = request(pathWithQuery, method, body)
-        val usableKeys = listOf("subjectList", "subjects", "items", "results", "title", "name", "streams", "resourceDetectors", "dubs", "detailUrl", "movieItems", "extCaptions", "data")
-        return root.optJSONObject("data")?.takeIf { d -> usableKeys.any { d.has(it) } }
+        val usableKeys = listOf("subjectList", "subjects", "items", "results", "title", "name", "streams", "resourceDetectors", "dubs", "detailUrl", "movieItems", "extCaptions", "data", "list", "pager", "seasons")
+        return root.optJSONObject("data")?.takeIf { d -> usableKeys.any { d.has(it) && d.optString(it).isNotBlank() && d.optString(it) !in listOf("{}", "[]") } }
             ?: root.optJSONObject("subject") ?: root.optJSONObject("data")
     }
 
@@ -567,7 +567,18 @@ class MovieBoxHDProvider : MainAPI() {
         val text = resp.body.stringCapped()
         if (!jsonDepthOk(text)) return emptyList()
         val seenRec = mutableSetOf<String>()
-        JSONObject(text).optJSONObject("data")?.optJSONArray("movieItems")?.objects()?.asSequence()?.mapNotNull { item ->
+        val recItems = JSONObject(text).optJSONObject("data")?.optJSONArray("movieItems")?.objects().orEmpty()
+        val recById = linkedMapOf<String, JSONObject>()
+        recItems.forEach { item ->
+            val k = cleanId(item.optString("id")) ?: return@forEach
+            val prev = recById[k]
+            if (prev == null) recById[k] = item else {
+                listOf("name", "countryName", "genre", "cover", "tag", "subjectType").forEach { f ->
+                    if (prev.optString(f).isBlank() && item.optString(f).isNotBlank()) prev.put(f, item.opt(f))
+                }
+            }
+        }
+        recById.values.asSequence().mapNotNull { item ->
             val rid = cleanId(item.optString("id"))?.takeIf { it != id && seenRec.add(it) } ?: return@mapNotNull null
             val rname = item.optString("name").trim().take(20000).takeIf { it.isNotBlank() } ?: return@mapNotNull null
             // Recommendations obey the same content filter as home/search.
@@ -647,7 +658,7 @@ class MovieBoxHDProvider : MainAPI() {
         val id = if (raw.contains("://") || raw.contains("/"))
             Regex("""\d{10,}""").find(raw)?.value ?: raw else raw
         val root = request("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
-        val data = root.optJSONObject("data")?.takeIf { it.has("title") || it.has("name") }
+        val data = root.optJSONObject("data")?.takeIf { it.optString("title").isNotBlank() || it.optString("name").isNotBlank() }
             ?: root.optJSONObject("subject") ?: root.optJSONObject("data") ?: JSONObject()
         val titleRaw = data.optString("title").trim().ifBlank { data.optString("name").trim() }.take(1000)
         // Strip a trailing " [tag]" only; "[REC]" is a real title.
@@ -917,10 +928,10 @@ class MovieBoxHDProvider : MainAPI() {
         // OkHttp treats backslash as slash in special schemes:
         // 127.0.0.1\@example.com hides the real (private) host behind
         // the @. A plain backslash path separator stays allowed.
-        val authSeg = url.substringAfter("://", "").substringBefore("/").substringBefore("?").substringBefore("#")
+        val authSeg = url.substringAfter("://", "").substringBefore("/").substringBefore("\\").substringBefore("?").substringBefore("#")
         if ("@" in authSeg) return false
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return false
-        var authority = url.substringAfter("://", "").substringBefore("/").substringBefore("?").substringBefore("#")
+        var authority = url.substringAfter("://", "").substringBefore("/").substringBefore("\\").substringBefore("?").substringBefore("#")
         if ("@" in authority) authority = authority.substringAfterLast("@")
         if (authority.startsWith("[")) {
             val close = authority.indexOf(']')
@@ -1169,13 +1180,12 @@ class MovieBoxHDProvider : MainAPI() {
                     captionBudget--
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
-                    (dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=${Uri.encode(sid)}&streamId=${Uri.encode(streamId)}")
-                        ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { val u = it.optString("url"); val lg = it.optString("language").trim().take(100).ifBlank { it.optString("lanName").trim().take(100) }.ifBlank { it.optString("lan").trim().take(100) }.ifBlank { "Unknown" }; isPlayableUrl(u) && listOf(u, lg) !in seenSubs } }
-                        ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}")
-                            ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { val u = it.optString("url"); val lg = it.optString("language").trim().take(100).ifBlank { it.optString("lanName").trim().take(100) }.ifBlank { it.optString("lan").trim().take(100) }.ifBlank { "Unknown" }; isPlayableUrl(u) && listOf(u, lg) !in seenSubs } }
-                        ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
-                            ?.optJSONArray("extCaptions")?.objects(500)
-                        ?: emptyList()).also { caps ->
+                    ((dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=${Uri.encode(sid)}&streamId=${Uri.encode(streamId)}")
+                        ?.optJSONArray("extCaptions")?.objects(500).orEmpty() +
+                        dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}")
+                            ?.optJSONArray("extCaptions")?.objects(500).orEmpty() +
+                        dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
+                            ?.optJSONArray("extCaptions")?.objects(500).orEmpty()).also { caps ->
                             if (caps.any { val u = it.optString("url"); val lg = it.optString("language").trim().take(100).ifBlank { it.optString("lanName").trim().take(100) }.ifBlank { it.optString("lan").trim().take(100) }.ifBlank { "Unknown" }; isPlayableUrl(u) && listOf(u, lg) !in seenSubs }) {
                                 captionLinkSeen.add(sid to link)
                                 captionSeenAll.add(sid to streamId)
@@ -1220,8 +1230,11 @@ class MovieBoxHDProvider : MainAPI() {
                         if (!usableDetailPath(cur) && usableDetailPath(alt))
                             cur.put("detailUrl", alt.optString("detailUrl"))
                         val mergedDet = org.json.JSONArray()
+                        val detSeen = mutableSetOf<String>()
                         listOf(cur, alt).forEach { src ->
-                            src.optJSONArray("resourceDetectors")?.objects()?.forEach { mergedDet.put(it) }
+                            src.optJSONArray("resourceDetectors")?.objects()?.forEach {
+                                if (detSeen.add(it.toString())) mergedDet.put(it)
+                            }
                         }
                         if (mergedDet.length() > 0) cur.put("resourceDetectors", mergedDet)
                         if (alt.optJSONArray("dubs")?.objects()?.isNotEmpty() == true) {

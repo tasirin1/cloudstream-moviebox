@@ -12,8 +12,26 @@ import argparse, re, base64, hashlib, hmac, json, sys, time, urllib.error, urlli
 DEADLINE = None  # set in main(): whole run, not per request
 
 def _reject_const(x): raise ValueError(x)
+def decode_body(raw):
+    if raw.startswith(codecs.BOM_UTF32_LE) or raw.startswith(codecs.BOM_UTF32_BE):
+        return raw.decode("utf-32", "replace")
+    if raw.startswith(codecs.BOM_UTF16_LE) or raw.startswith(codecs.BOM_UTF16_BE):
+        return raw.decode("utf-16", "replace")
+    return raw.decode("utf-8-sig", "replace")
+
 def json_loads_strict(t):
-    return json.loads(t, parse_constant=_reject_const)
+    if isinstance(t, bytes):
+        t = decode_body(t)
+    try:
+        return json.loads(t, parse_constant=_reject_const)
+    except Exception:
+        try:
+            obj, _ = json.JSONDecoder(parse_constant=_reject_const).raw_decode(t.lstrip())
+            return obj
+        except Exception:
+            obj, _ = json.JSONDecoder(parse_constant=_reject_const).raw_decode(t.lstrip().replace("'", chr(34)))
+            return obj
+
 
 def check_deadline(where):
     if DEADLINE and time.monotonic() > DEADLINE:
@@ -344,7 +362,7 @@ def request(path_q, method="GET", body=None, bootstrap=False):
                     if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
                         errors.append(f"{host} body too large/deep")
                         continue
-                    root = json_loads_strict(_raw.decode("utf-8", "replace")) if ktrim(_raw.decode("utf-8", "replace")) or not bootstrap else {}
+                    root = json_loads_strict(decode_body(_raw)) if ktrim(decode_body(_raw)) or not bootstrap else {}
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -381,9 +399,10 @@ def request(path_q, method="GET", body=None, bootstrap=False):
 def data_of(root, allow_subject=True):
     # Provider dataOf() accepts "data" or "subject" for every endpoint.
     if isinstance(root, dict):
+        _keys = ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons")
         for key in ("data", "subject"):
             val = root.get(key)
-            if isinstance(val, dict) and val:
+            if isinstance(val, dict) and any(k in val and java_str(val[k]).strip() not in ("", "{}", "[]") for k in _keys):
                 return val
         for key in ("data", "subject"):
             val = root.get(key)
@@ -585,7 +604,7 @@ def main():
             if resp.status != 200:
                 raise SystemExit(f"FAIL: recommend HTTP {resp.status}")
             _raw = read_capped(resp, 8_388_609)
-            root = json_loads_strict(_raw.decode("utf-8", "replace")) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
+            root = json_loads_strict(decode_body(_raw)) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
         _data = root.get("data") if isinstance(root, dict) else None
         items = dicts(_data.get("movieItems")) if isinstance(_data, dict) else []
     except Exception as e:
@@ -594,6 +613,18 @@ def main():
     india = _re.compile(r"(?<![A-Za-z0-9_])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9_])")
     def _s(v):
         return java_str(v)
+    _by = {}
+    for _i in items:
+        _k = clean_id(_i.get("id"))
+        if not _k:
+            continue
+        if _k not in _by:
+            _by[_k] = dict(_i)
+        else:
+            for _f in ("name","countryName","genre","cover","tag","subjectType"):
+                if not ktrim(_s(_by[_k].get(_f))) and ktrim(_s(_i.get(_f))):
+                    _by[_k][_f] = _i.get(_f)
+    items = list(_by.values())
     usable = [i for i in items if clean_id(i.get("id"))
               and clean_id(i.get("id")) != clean_id(sid) and ktrim(_s(i.get("name")))
               and not india.search((take16(ktrim(_s(i.get("name"))), 20000) + " "
