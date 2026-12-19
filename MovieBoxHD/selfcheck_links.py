@@ -17,7 +17,11 @@ import ipaddress
 import socket
 import uuid
 
-DEADLINE = time.time() + 600
+DEADLINE = None  # set in main guard
+
+def check_deadline(where):
+    if DEADLINE and time.monotonic() > DEADLINE:
+        raise SystemExit(f"FAIL: deadline exceeded at {where}")
 
 HOSTS = ["https://api6.aoneroom.com", "https://api5.aoneroom.com", "https://api4.aoneroom.com",
          "https://api4sg.aoneroom.com", "https://api3.aoneroom.com", "https://api6sg.aoneroom.com",
@@ -61,20 +65,54 @@ def dicts(v):
 
 def public_host(url):
     # Server-supplied URLs must not make this dev script hit LAN hosts.
-    host = urllib.parse.urlsplit(url).hostname or ""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https"):
+        return False
+    if parts.port not in (None, 80, 443):
+        return False
+    host = parts.hostname or ""
     try:
         infos = socket.getaddrinfo(host, None)
     except Exception:
         return False
-    return bool(infos) and all(ipaddress.ip_address(i[4][0]).is_global for i in infos)
+    return any(ipaddress.ip_address(i[4][0]).is_global for i in infos)
 
+class _GuardedRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not public_host(newurl):
+            raise urllib.error.URLError(f"redirect to non-public host: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+_OPENER = urllib.request.build_opener(_GuardedRedirect)
+
+def guarded_open(req, timeout=30):
+    check_deadline("guarded_open")
+    url = req.full_url if hasattr(req, "full_url") else req
+    if not public_host(url):
+        raise urllib.error.URLError(f"non-public host: {urllib.parse.urlsplit(url).hostname}")
+    return _OPENER.open(req, timeout=timeout)
+
+
+def retry_after(value):
+    if not value:
+        return 0
+    try:
+        return min(max(int(value), 0), 30)
+    except ValueError:
+        pass
+    try:
+        import email.utils
+        when = email.utils.parsedate_to_datetime(value)
+        return min(max(int(when.timestamp() - time.time()), 0), 30)
+    except Exception:
+        return 0
 
 def request(path, body=None, bootstrap=False):
     errors = []
     for round_ in range(2):
         ban = False
         for host in HOSTS:
-            if time.time() > DEADLINE:
+            if DEADLINE and time.monotonic() > DEADLINE:
                 raise SystemExit(f"FAIL: deadline exceeded for {path}: {'; '.join(errors)}")
             url = host + path
             ts = int(time.time() * 1000)
@@ -101,17 +139,13 @@ def request(path, body=None, bootstrap=False):
                 absorb(e.headers.get("x-user") if e.headers else None)
                 errors.append(f"{host} HTTP {e.code}")
                 if e.code == 429 and e.headers:
-                    try:
-                        wait = min(int(e.headers.get("Retry-After") or 0), 30)
-                    except ValueError:
-                        wait = 0
+                    wait = retry_after(e.headers.get("Retry-After"))
                     if wait > 0:
                         time.sleep(wait)
                 if e.code in (401, 406, 441):
                     ban = True
                     break
-                if e.code not in (403, 407, 429, 500, 502, 503, 504):
-                    break
+                # Any other failure may be host-specific: next host.
             except Exception as e:
                 errors.append(f"{host} {type(e).__name__}: {e}")
         if round_ == 0 and ban:
@@ -140,25 +174,27 @@ def playable(url):
 
 
 def range_ok(url, headers=None):
-    if not public_host(url):
-        print(f"WARN: refusing non-public host in server URL: {urllib.parse.urlsplit(url).hostname}")
-        return False
     req = urllib.request.Request(url, headers={"Range": "bytes=0-1023", **(headers or {})})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        if r.status not in (200, 206):
-            return False
-        ctype = (r.headers.get("Content-Type") or "").lower()
-        if "text/html" in ctype:
-            return False  # error page with 200 is not media
-        body = r.read(1024)
-        return len(body) > 0
+    try:
+        with guarded_open(req, timeout=30) as r:
+            if r.status not in (200, 206):
+                return False
+            ctype = (r.headers.get("Content-Type") or "").lower()
+            if any(t in ctype for t in ("text/html", "application/json", "text/plain", "xml")):
+                return False  # error body with 200 is not media
+            return len(r.read(1024)) > 0
+    except urllib.error.HTTPError:
+        return False
 
 
 def web_play(sid, se, ep):
-    detail = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}").get("data") or {}
+    root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}")
+    detail = root.get("data") if isinstance(root, dict) else None
+    detail = detail if isinstance(detail, dict) else {}
     # Same extraction as the provider: strip trailing slash, last segment,
     # drop any query suffix.
-    dp = str(detail.get("detailUrl") or "").rstrip("/").split("/")[-1].split("?")[0]
+    raw_dp = detail.get("detailUrl")
+    dp = raw_dp.rstrip("/").split("/")[-1].split("?")[0].split("#")[0] if isinstance(raw_dp, str) else ''
     check(dp, "detailPath empty after extraction")
     q = urllib.parse.urlencode({
         "subjectId": sid, "se": se, "ep": ep, "detailPath": dp, "streamSignType": 1,
@@ -171,15 +207,21 @@ def web_play(sid, se, ep):
         "x-request-lang": "en", "x-vip-restrict": "0", "x-no-high-risk-restrict": "0", "x-source": "",
     }
     url = f"{WEB}/wefeed-h5api-bff/subject/play?{q}"
-    return json.load(urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30))
+    check_deadline("web_play")
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as resp:
+        root = json.load(resp)
+    return root if isinstance(root, dict) else {}
 
 
 if __name__ == "__main__":
     argparse.ArgumentParser(description=__doc__).parse_args()
+    DEADLINE = time.monotonic() + 600
     new_identity()
     request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap=True)
     check(token[0], "no guest token from bootstrap")
-    detail = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}").get("data") or {}
+    _root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}")
+    detail = _root.get("data") if isinstance(_root, dict) else None
+    detail = detail if isinstance(detail, dict) else {}
     check(detail, f"detail empty for SID {SID} (content rotated?)")
     # Same sources as provider detector path: resourceLink, url, and
     # downloadUrl (movie only, which SID is).
@@ -192,13 +234,15 @@ if __name__ == "__main__":
                     break
         if playable(d.get("downloadUrl")):
             real.append(d["downloadUrl"])
+    real = list(dict.fromkeys(real))
     check(real, "no real detector links")
     check(range_ok(real[0]), "real link not streamable")
     # Regression guard: mobile CDN 429s when a Referer header is attached.
     # Control request afterwards separates that from a general rate limit.
     try:
-        urllib.request.urlopen(urllib.request.Request(
-            real[0], headers={"Range": "bytes=0-1023", "Referer": HOSTS[0]}), timeout=30)
+        with guarded_open(urllib.request.Request(
+                real[0], headers={"Range": "bytes=0-1023", "Referer": HOSTS[0]}), timeout=30) as _r:
+            _r.read(1024)
     except urllib.error.HTTPError as e:
         if e.code == 429:
             check(range_ok(real[0]), "429 also without Referer: general rate limit, not Referer policy")
@@ -209,14 +253,22 @@ if __name__ == "__main__":
     else:
         # Provider only gets healthier if Referer stops being rejected.
         print("WARN: Referer no longer rejected; provider header policy can be revisited")
-    play = request(f"/wefeed-mobile-bff/subject-api/play-info?subjectId={SID}&se=0&ep=0").get("data") or {}
+    _play_root = request(f"/wefeed-mobile-bff/subject-api/play-info?subjectId={SID}&se=0&ep=0")
+    play = _play_root.get("data") if isinstance(_play_root, dict) else None
+    play = play if isinstance(play, dict) else {}
     streams = dicts(play.get("streams")) or dicts((play.get("data") or {}).get("streams"))
-    # Every stream is checked, and an empty list is reported, not
-    # silently printed as "bumper filtered".
-    bad = [st for st in streams if playable(st.get("url"))]
+    check(streams, "play-info returned no streams (schema changed?)")
+    # Bumper/placeholder URLs must be rejected by the playable filter;
+    # genuinely playable streams are fine (provider publishes them).
+    markers = ("deprecation", "placeholder", "anti_piracy", "antipiracy", "/ad/",
+               "macdn.aoneroom.com/other/")
+    bad = [st for st in streams
+           if any(m in str(st.get("url") or "").lower() for m in markers)
+           and playable(st.get("url"))]
     check(not bad, f"{len(bad)} bumper stream(s) pass playable filter")
-    bumper_note = f"bumper filtered ({len(streams)} streams)" if streams else "no play-info streams to check"
-    # Provider webPlay is non-fatal; mirror that here.
+    bumper_note = f"bumper filtered ({len(streams)} streams)"
+    # Provider webPlay is non-fatal, but this schema check must fail
+    # loudly when H5 breaks, or the regression ships unnoticed.
     try:
         web_root = web_play(SERIES_SID, 1, 1)
         web_streams = [st for st in dicts((web_root.get("data") or {}).get("streams"))
@@ -224,12 +276,8 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except Exception as e:
-        print(f"WARN: series H5 webPlay failed ({type(e).__name__}: {e}); provider falls back")
-        web_streams = []
-    if web_streams:
-        check(range_ok(web_streams[0]["url"], {"Referer": f"{WEB}/"}),
-              "series stream not streamable with Referer")
-        web_note = "series H5 streamable"
-    else:
-        web_note = "series H5 no stream (warn only)"
-    print(f"OK: {len(real)} movie links, {web_note}, {bumper_note}")
+        raise SystemExit(f"FAIL: series H5 webPlay: {type(e).__name__}: {e}")
+    check(web_streams, "series H5 returned no playable stream")
+    check(range_ok(web_streams[0]["url"], {"Referer": f"{WEB}/"}),
+          "series stream not streamable with Referer")
+    print(f"OK: {len(real)} movie links, series H5 streamable, {bumper_note}")

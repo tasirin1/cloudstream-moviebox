@@ -9,7 +9,11 @@ actual host/status, never a bare assert (asserts vanish under python3 -O).
 """
 import argparse, base64, hashlib, hmac, json, sys, time, urllib.error, urllib.parse, urllib.request, uuid
 
-DEADLINE = time.time() + 600  # whole run, not per request
+DEADLINE = None  # set in main(): whole run, not per request
+
+def check_deadline(where):
+    if DEADLINE and time.monotonic() > DEADLINE:
+        raise SystemExit(f"FAIL: deadline exceeded at {where}")
 
 KEY = base64.b64decode(base64.b64decode("NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="))
 MODEL = "22101316G"
@@ -57,28 +61,50 @@ def absorb(x_user):
         bearer = token.strip()
 
 def opt_int(v, default=0):
-    # Mirror JSONObject.optInt: tolerate numeric strings, reject junk.
+    # Mirror JSONObject.optInt: tolerate numeric strings, reject junk,
+    # booleans and non-finite numbers fall back.
+    if isinstance(v, bool):
+        return default
     try:
-        return int(float(v)) if isinstance(v, str) else int(v)
+        f = float(v)
     except (TypeError, ValueError):
         return default
+    if f != f or f in (float("inf"), float("-inf")):
+        return default
+    return int(f)
 
 def opt_bool(v):
+    # Mirror JSONObject.optBoolean: only Boolean or "true"/"false"
+    # strings count; numbers and padded strings fall back to False.
     if isinstance(v, bool):
         return v
     if isinstance(v, str):
-        return v.strip().lower() == "true"
-    return bool(v)
+        return v.lower() == "true"
+    return False
 
 def dicts(v):
     return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+
+def retry_after(value):
+    if not value:
+        return 0
+    try:
+        return min(max(int(value), 0), 30)
+    except ValueError:
+        pass
+    try:
+        import email.utils
+        when = email.utils.parsedate_to_datetime(value)
+        return min(max(int(when.timestamp() - time.time()), 0), 30)
+    except Exception:
+        return 0
 
 def request(path_q, method="GET", body=None, bootstrap=False):
     errors = []
     for round_ in range(2):
         ban = False
         for host in HOSTS:
-            if time.time() > DEADLINE:
+            if DEADLINE and time.monotonic() > DEADLINE:
                 raise SystemExit(f"FAIL: deadline exceeded for {path_q}: {'; '.join(errors)}")
             url = host + path_q
             ts = int(time.time() * 1000)
@@ -102,14 +128,14 @@ def request(path_q, method="GET", body=None, bootstrap=False):
                 absorb(e.headers.get("x-user") if e.headers else None)
                 errors.append(f"{host} HTTP {e.code}")
                 if e.code == 429:
-                    wait = min(opt_int(e.headers.get("Retry-After") if e.headers else 0), 30)
+                    wait = retry_after(e.headers.get("Retry-After") if e.headers else None)
                     if wait > 0:
                         time.sleep(wait)
                 if e.code in (401, 406, 441):
                     ban = True
                     break
-                if e.code not in (403, 407, 429, 500, 502, 503, 504):
-                    break
+                # Any other failure may be host-specific: next host,
+                # mirroring the provider.
             except Exception as e:
                 errors.append(f"{host} {type(e).__name__}: {e}")
         if round_ == 0 and ban:
@@ -124,9 +150,14 @@ def request(path_q, method="GET", body=None, bootstrap=False):
     raise SystemExit(f"FAIL: all hosts failed for {path_q}: {'; '.join(errors)}")
 
 def data_of(root):
-    # Provider dataOf() reads only "data"; load() also accepts "subject".
+    # Provider dataOf() reads only "data"; load() also accepts "subject"
+    # when "data" is absent (an empty dict data stays empty there too).
     if isinstance(root, dict):
-        return root.get("data") or root.get("subject") or {}
+        data = root.get("data")
+        if isinstance(data, dict):
+            return data
+        subject = root.get("subject")
+        return subject if isinstance(subject, dict) else {}
     return {}
 
 def subjects_of(node):
@@ -139,12 +170,14 @@ def subjects_of(node):
         out += dicts(r.get("subjects"))
     seen, dedup = set(), []
     for x in out:
-        k = x.get("subjectId") or x.get("title")
+        k = str(x.get("subjectId") or x.get("title") or "")
         if k not in seen:
             seen.add(k); dedup.append(x)
     return dedup
 
 def main():
+    global DEADLINE
+    DEADLINE = time.monotonic() + 600
     new_identity()
     request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap=True)
     check(bearer, "no guest token from bootstrap")
@@ -153,7 +186,7 @@ def main():
     sid = det = dubs = None
     for kw in ("squid game", "stranger things", "money heist", "wednesday"):
         d = data_of(request("/wefeed-mobile-bff/subject-api/search/v2", "POST",
-            json.dumps({"keyword": kw, "page": 1, "perPage": 10}, separators=(",", ":"))))
+            json.dumps({"keyword": kw, "page": 1, "perPage": 20}, separators=(",", ":"))))
         for s in subjects_of(d):
             if opt_int(s.get("subjectType"), 1) not in (2, 7) or not s.get("subjectId"):
                 continue
@@ -164,8 +197,14 @@ def main():
                 continue
             if not str(cand.get("title") or cand.get("name") or "").strip():
                 continue
+            if str(cand.get("subjectId") or s["subjectId"]) != str(s["subjectId"]):
+                continue
             cand_dubs = dicts(cand.get("dubs"))
-            if any(x.get("subjectId") and str(x.get("lanName") or "").strip()
+            dub_ids = [str(x.get("subjectId")) for x in cand_dubs if x.get("subjectId")]
+            if len(dub_ids) != len(set(dub_ids)):
+                continue
+            if any(x.get("subjectId") and str(x.get("subjectId")) != str(s["subjectId"])
+                   and str(x.get("lanName") or "").strip()
                    and not opt_bool(x.get("original")) for x in cand_dubs):
                 sid, det, dubs = s["subjectId"], cand, cand_dubs
                 break
@@ -182,30 +221,40 @@ def main():
              and str(i.get("title") or "").strip()]
     check(valid, f"resource list has no valid se/ep/title rows ({len(rows)} rows)")
     pager = res.get("pager") if isinstance(res.get("pager"), dict) else {}
-    # Provider stops paging when hasMore is absent; schema must carry it.
-    check(isinstance(pager.get("hasMore"), bool), "pager.hasMore missing/not bool")
-    # Season-info is the foundation of the episode list: check its shape.
+    check("hasMore" in pager, "pager.hasMore missing")
+    check(any(opt_int(i.get("se")) == 1 for i in valid), "no season-1 episode title rows")
+    if opt_bool(pager.get("hasMore")):
+        res2 = data_of(request(f"/wefeed-mobile-bff/subject-api/resource?subjectId={qsid}&se=1&ep=1&page=2"))
+        check(dicts(res2.get("list")), "pager hasMore=true but page 2 empty")
+    # Season-info is the foundation of the episode list. Mirror the
+    # provider: se defaults to 1, out-of-range seasons are skipped,
+    # maxEp may be 0; require at least one usable season.
     seasons = dicts(data_of(request(
         f"/wefeed-mobile-bff/subject-api/season-info?subjectId={qsid}")).get("seasons"))
-    check(seasons and all(1 <= opt_int(x.get("se")) <= 100 and opt_int(x.get("maxEp")) > 0
-                          for x in seasons),
-          f"season-info seasons malformed ({len(seasons)} rows)")
+    usable_seasons = [x for x in seasons
+                      if 1 <= opt_int(x.get("se"), 1) <= 100 and opt_int(x.get("maxEp")) > 0]
+    check(usable_seasons, f"season-info has no usable season ({len(seasons)} rows)")
 
     # Recommendations: H5 unsigned endpoint. Provider treats this as
     # non-fatal and cover as optional, so only require usable id/name rows.
     req = urllib.request.Request(f"https://h5-api.aoneroom.com/wefeed-h5api-bff/subject/recommend?subjectId={qsid}",
         headers={"User-Agent": "Mozilla/5.0"})
-    # Provider treats recommendations as non-fatal: warn, do not fail.
+    # Provider treats recommendations as non-fatal, but this script
+    # exists to catch schema breakage: a dead endpoint must fail here.
+    check_deadline("recommend")
     try:
-        root = json.loads(urllib.request.urlopen(req, timeout=20).read())
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            root = json.loads(resp.read())
         items = dicts((root.get("data") or {}).get("movieItems")) if isinstance(root, dict) else []
     except Exception as e:
-        print(f"WARN: recommend endpoint down ({type(e).__name__}: {e}); provider returns empty list")
-        items = []
+        raise SystemExit(f"FAIL: recommend endpoint: {type(e).__name__}: {e}")
+    import re as _re
+    india = _re.compile(r"\b(india|pakistan|bangladesh|nepal|sri lanka|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)\b")
     usable = [i for i in items if str(i.get("id") or "").strip()
-              and str(i.get("id")) != str(sid) and str(i.get("name") or "").strip()]
-    if items:
-        check(usable, f"recommend movieItems has no usable id/name rows ({len(items)} items)")
+              and str(i.get("id")) != str(sid) and str(i.get("name") or "").strip()
+              and not india.search((str(i.get("name")) + " " + str(i.get("countryName") or "")
+                                    + " " + str(i.get("genre") or "")).lower())]
+    check(usable, f"recommend movieItems has no usable id/name rows ({len(items)} items)")
 
     print(f"OK series={str(sid)[:20]} dubs={len(dubs)} epRows={len(valid)}/{len(rows)} recs={len(usable)}/{len(items)}")
 
