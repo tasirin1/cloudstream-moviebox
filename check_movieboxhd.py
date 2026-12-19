@@ -144,6 +144,10 @@ def opt_int(v, default=0):
             return 0
         if t in ("Infinity", "+Infinity"):
             return 2**31 - 1
+        if t.rstrip("fFdD") in ("Infinity", "+Infinity", "-Infinity") and t[-1:] in "fFdD":
+            return default
+        if False:
+            return 2**31 - 1
         if t == "-Infinity":
             return -2**31
         try:

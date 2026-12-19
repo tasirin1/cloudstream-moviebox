@@ -487,7 +487,7 @@ def playable(url):
                    (o1 == 100 and 64 <= o2 <= 127) or (o1 == 198 and o2 in (18, 19)) or (o1 == 192 and o2 == 0) or (o1 == 192 and o2 == 2) or (o1 == 198 and o2 == 51) or (o1 == 203 and o2 == 113) or o1 >= 224:
                     return False
         rest = authority[close + 1:]
-        if rest and (not rest.startswith(":") or not rest[1:].isdecimal() or len(rest[1:].lstrip('0')) > 5 or not 1 <= int(rest[1:].lstrip('0') or '0') <= 65535):
+        if rest and (not rest.startswith(":") or not rest[1:].isascii() or not rest[1:].isdecimal() or len(rest[1:].lstrip('0')) > 5 or not 1 <= int(rest[1:].lstrip('0') or '0') <= 65535):
             return False
     else:
         host = authority.split(":")[0]
@@ -496,7 +496,7 @@ def playable(url):
         _hl = host.lower()
         if _hl == "home.arpa" or _hl == "localhost" or _hl.endswith(".localhost") or _hl == "localhost.localdomain" or _hl.endswith(".localhost.localdomain") or _hl.endswith((".local", ".home.arpa", ".internal", ".onion", ".invalid", ".test", ".example", ".lan", ".home", ".corp", ".intranet", ".alt")):
             return False
-        if ":" in authority and (not authority.split(":", 1)[1].isdecimal() or len(authority.split(":", 1)[1].lstrip("0")) > 5 or not 1 <= int(authority.split(":", 1)[1].lstrip("0") or "0") <= 65535):
+        if ":" in authority and (not authority.split(":", 1)[1].isascii() or not authority.split(":", 1)[1].isdecimal() or len(authority.split(":", 1)[1].lstrip("0")) > 5 or not 1 <= int(authority.split(":", 1)[1].lstrip("0") or "0") <= 65535):
             return False
         if not host or len16(host) > 253 or "." not in host:
             return False
