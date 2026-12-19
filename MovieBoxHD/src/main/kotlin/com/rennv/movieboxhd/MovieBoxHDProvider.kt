@@ -30,6 +30,9 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.INFER_TYPE
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -100,6 +103,18 @@ class MovieBoxHDProvider : MainAPI() {
 
         @Volatile
         private var bearer: String? = null
+
+        // Guards clientInfo/bearer swaps so a token from the old identity
+        // never lands on the new one; tokenMutex dedups parallel bootstraps.
+        private val identityLock = Any()
+        private val tokenMutex = Mutex()
+
+        private fun rotateIdentity() {
+            synchronized(identityLock) {
+                clientInfo = newClientInfo()
+                bearer = null
+            }
+        }
     }
 
     override var name = "MovieBoxHD"
@@ -192,6 +207,7 @@ class MovieBoxHDProvider : MainAPI() {
         // ponytail: one identity rotation per call; if the fresh id is banned too, surface the error.
         for (round in 0..1) {
             var banHit = false
+            val authToken = if (!bootstrap) currentToken() else null
             for (host in HOSTS) {
                 val url = host + pathWithQuery
                 val ts = System.currentTimeMillis()
@@ -205,7 +221,7 @@ class MovieBoxHDProvider : MainAPI() {
                     "x-client-info" to clientInfo,
                     "x-client-status" to "0",
                 )
-                if (!bootstrap) currentToken()?.let { headers["Authorization"] = "Bearer $it" }
+                authToken?.let { headers["Authorization"] = "Bearer $it" }
 
                 val response = try {
                     if (method == "POST") {
@@ -213,6 +229,8 @@ class MovieBoxHDProvider : MainAPI() {
                     } else {
                         app.get(url, headers = headers)
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     lastError = e.message
                     continue
@@ -225,14 +243,22 @@ class MovieBoxHDProvider : MainAPI() {
                     return JSONObject(response.body?.string() ?: "{}")
                 }
                 lastError = "HTTP ${response.code}: ${(response.body?.string() ?: "").take(200)}"
-                // 406 = device soft-ban, 441 = token rejected: rotate identity and retry once.
-                if (response.code in listOf(406, 441)) { banHit = true; break }
+                // 406 = device soft-ban, 401/441 = token rejected: rotate and retry once.
+                if (response.code in listOf(401, 406, 441)) { banHit = true; break }
                 if (response.code !in listOf(403, 407, 429, 500, 502, 503, 504)) break
             }
-            if (round == 0 && banHit && !bootstrap) {
-                clientInfo = newClientInfo()
-                bearer = null
-                try { request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap = true) } catch (_: Exception) {}
+            if (round == 0 && banHit) {
+                // Also when this call IS the bootstrap: rotate and retry the
+                // same path with the fresh identity instead of giving up.
+                rotateIdentity()
+                if (!bootstrap) {
+                    try {
+                        request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap = true)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    }
+                }
                 continue
             }
             break
@@ -242,15 +268,22 @@ class MovieBoxHDProvider : MainAPI() {
 
     private fun absorbToken(xUser: String) {
         try {
-            JSONObject(xUser).optString("token").takeIf { it.isNotBlank() }?.let { bearer = it }
+            JSONObject(xUser).optString("token").takeIf { it.isNotBlank() }?.let { token ->
+                synchronized(identityLock) { bearer = token }
+            }
         } catch (_: Exception) {
         }
     }
 
     private suspend fun currentToken(): String? {
         bearer?.let { return it }
-        request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap = true)
-        return bearer
+        // One bootstrap at a time: parallel main-page rows share the result
+        // instead of stampeding the BFF and tripping the soft-ban.
+        return tokenMutex.withLock {
+            bearer?.let { return@withLock it }
+            request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap = true)
+            bearer
+        }
     }
 
     private suspend fun dataOf(pathWithQuery: String, method: String = "GET", body: String? = null): JSONObject? {
