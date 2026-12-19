@@ -704,8 +704,9 @@ class MovieBoxHDProvider : MainAPI() {
     ): Boolean {
         val parts = data.split("|")
         val id = parts[0]
-        val season = parts.getOrNull(1)?.toIntOrNull() ?: 0
-        val episode = parts.getOrNull(2)?.toIntOrNull() ?: 0
+        // Sanitize: season*10000 below must never overflow Int.
+        val season = (parts.getOrNull(1)?.toIntOrNull() ?: 0).coerceIn(0, 100)
+        val episode = (parts.getOrNull(2)?.toIntOrNull() ?: 0).coerceIn(0, 10000)
         var found = false
         val seenLinks = mutableSetOf<String>()
         val seenSubs = mutableSetOf<String>()
@@ -715,7 +716,8 @@ class MovieBoxHDProvider : MainAPI() {
 
         suspend fun collectFromPlayInfo(sid: String, se: Int, ep: Int) {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
-            val streams = play.optJSONArray("streams")?.objects()?.takeIf { it.isNotEmpty() }
+            val streams = play.optJSONArray("streams")?.objects()
+                ?.takeIf { list -> list.any { isPlayableUrl(it.optString("url")) } }
                 ?: play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()
             streams.forEach { stream ->
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
@@ -730,9 +732,9 @@ class MovieBoxHDProvider : MainAPI() {
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
                     (dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=${Uri.encode(sid)}&streamId=${Uri.encode(streamId)}")
-                        ?.optJSONArray("extCaptions")?.objects()?.takeIf { it.isNotEmpty() }
+                        ?.optJSONArray("extCaptions")?.objects()?.takeIf { list -> list.any { it.optString("url").startsWith("http") } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}")
-                            ?.optJSONArray("extCaptions")?.objects()?.takeIf { it.isNotEmpty() }
+                            ?.optJSONArray("extCaptions")?.objects()?.takeIf { list -> list.any { it.optString("url").startsWith("http") } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
                             ?.optJSONArray("extCaptions")?.objects()
                         ?: emptyList()).forEach { captionCallback(it, subtitleCallback, seenSubs) }
@@ -742,10 +744,26 @@ class MovieBoxHDProvider : MainAPI() {
 
         // 1. Movies (and some series) expose ready-made files here.
         var detail = dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
-        if (detail == null || (detail.optString("detailUrl").isBlank() &&
-                (detail.optJSONArray("resourceDetectors")?.length() ?: 0) == 0)) {
+        if (detail == null || detail.optString("detailUrl").isBlank() ||
+            (detail.optJSONArray("resourceDetectors")?.length() ?: 0) == 0) {
+            // Merge, don't replace: keep whichever fields the first
+            // response already had (detectors or detailUrl).
             dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")
-                ?.let { detail = it }
+                ?.let { alt ->
+                    val cur = detail
+                    detail = if (cur == null) alt else {
+                        if (cur.optString("detailUrl").isBlank() &&
+                            alt.optString("detailUrl").isNotBlank())
+                            cur.put("detailUrl", alt.optString("detailUrl"))
+                        if ((cur.optJSONArray("resourceDetectors")?.length() ?: 0) == 0 &&
+                            (alt.optJSONArray("resourceDetectors")?.length() ?: 0) > 0)
+                            cur.put("resourceDetectors", alt.optJSONArray("resourceDetectors"))
+                        if ((cur.optJSONArray("dubs")?.length() ?: 0) == 0 &&
+                            (alt.optJSONArray("dubs")?.length() ?: 0) > 0)
+                            cur.put("dubs", alt.optJSONArray("dubs"))
+                        cur
+                    }
+                }
         }
         // Dub labels first: webPlay/detector links below use them too.
         val resourceSids = linkedSetOf(id)
@@ -760,7 +778,6 @@ class MovieBoxHDProvider : MainAPI() {
                 }
             }
         }
-        if (resourceSids.size > 1 && id !in dubLabels) dubLabels[id] = "Original"
         val detailPath = detail?.optString("detailUrl").orEmpty().trimEnd('/').substringAfterLast("/").substringBefore("?")
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()?.forEach { stream ->
@@ -835,7 +852,7 @@ class MovieBoxHDProvider : MainAPI() {
         if (!found) {
             val hasDetail = detail != null
             val detCount = detail?.optJSONArray("resourceDetectors")?.length() ?: 0
-            throw Exception("HD no links: id=$id se=$season ep=$episode detail=$hasDetail det=$detCount")
+            throw Exception("MovieBoxHD no links: id=$id se=$season ep=$episode detail=$hasDetail det=$detCount")
         }
         return true
     }
@@ -854,13 +871,23 @@ class MovieBoxHDProvider : MainAPI() {
         subtitleCallback(newSubtitleFile(lang, url))
     }
 
+    private fun linkTypeOf(url: String, infer: Boolean = false): ExtractorLinkType {
+        // Path only, case-insensitive: query strings must not fake a type.
+        val path = url.substringBefore("?").substringBefore("#").lowercase(Locale.ROOT)
+        return when {
+            path.endsWith(".mpd") -> ExtractorLinkType.DASH
+            path.endsWith(".m3u8") -> ExtractorLinkType.M3U8
+            path.endsWith(".mp4") || path.endsWith(".mkv") -> ExtractorLinkType.VIDEO
+            infer -> INFER_TYPE
+            else -> ExtractorLinkType.VIDEO
+        }
+    }
+
     private suspend fun newVideoLink(url: String, quality: Int, headers: Map<String, String> = emptyMap(), dub: String = "") = newExtractorLink(
         source = name,
         name = "$name ${if (quality > 0) "${quality}p" else "auto"}$dub",
         url = url,
-        type = if (url.contains(".mpd")) ExtractorLinkType.DASH
-        else if (url.contains(".m3u8")) ExtractorLinkType.M3U8
-        else ExtractorLinkType.VIDEO,
+        type = linkTypeOf(url),
     ) {
         // api6 CDN 429s with Referer; H5 series CDN requires movie-box.co Referer.
         this.quality = if (quality > 0) quality else Qualities.Unknown.value
@@ -871,10 +898,7 @@ class MovieBoxHDProvider : MainAPI() {
         source = name,
         name = "$name stream ${if (quality > 0) "${quality}p" else ""}$dub".trim(),
         url = url,
-        type = if (url.contains(".mpd")) ExtractorLinkType.DASH
-        else if (url.contains(".m3u8")) ExtractorLinkType.M3U8
-        else if (url.contains(".mp4") || url.contains(".mkv")) ExtractorLinkType.VIDEO
-        else INFER_TYPE,
+        type = linkTypeOf(url, infer = true),
     ) {
         this.quality = if (quality > 0) quality else Qualities.Unknown.value
         if (signCookie.isNotBlank()) this.headers = mapOf("Cookie" to signCookie)
