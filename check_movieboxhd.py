@@ -82,7 +82,7 @@ def opt_int(v, default=0):
         # Double.intValue() saturates instead of growing unbounded.
         return max(-2**31, min(int(v), 2**31 - 1))
     if isinstance(v, str):
-        if "_" in v or v != v.strip() or not v.lstrip("+-").isascii():
+        if "_" in v or v != v.strip():
             return default
         try:
             n = int(v, 10)
@@ -117,10 +117,27 @@ def json_depth_ok(raw):
     return True
 
 
+def java_str(v):
+    # Mirror JSONObject.optString numeric coercion (Java Double.toString).
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v) if abs(v) < 2**63 else java_str(float(v))
+    if isinstance(v, float):
+        ax = abs(v)
+        if ax != 0 and (ax >= 1e7 or ax < 1e-3):
+            m, e = f"{v:.15e}".split("e")
+            m = m.rstrip("0")
+            if m.endswith("."):
+                m += "0"
+            return f"{m}E{int(e)}"
+        return repr(v)
+    return v if isinstance(v, str) else ""
+
 def clean_id(v):
     if isinstance(v, bool) or not isinstance(v, (str, int, float)):
         return None
-    s = str(v).strip()
+    s = java_str(v).strip()
     if not s or len(s) > 100 or any(c == "|" or ord(c) <= 32 or ord(c) == 127 for c in s):
         return None
     return s
@@ -291,8 +308,24 @@ def main():
                 json.dumps({"keyword": kw, "page": 1, "perPage": 20}, separators=(",", ":"))))
         except SystemExit:
             continue
+        _india = __import__("re").compile(r"\b(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)\b")
+        def _allowed(x):
+            _t = (str(x.get("title") or "")[:2000] or str(x.get("name") or "")[:2000]).strip()[:500]
+            if not _t:
+                return False
+            _hay = (_t + " " + str(x.get("countryName") or "")[:2000].strip()[:200].lower().replace(".", "")
+                    + " " + str(x.get("genre") or "")[:2000].strip()[:1000].lower()).lower()
+            return not _india.search(_hay)
+        _seen_c = set(); _cands = []
         for s in subjects_of(d):
-            if opt_int(s.get("subjectType"), 1) not in (2, 7) or not clean_id(s.get("subjectId")):
+            _cid = clean_id(s.get("subjectId"))
+            if not _cid or _cid in _seen_c or not _allowed(s):
+                continue
+            _seen_c.add(_cid); _cands.append(s)
+            if len(_cands) >= 200:
+                break
+        for s in _cands:
+            if opt_int(s.get("subjectType"), 1) not in (2, 7):
                 continue
             try:
                 cand = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(s['subjectId']))}"))
@@ -314,7 +347,7 @@ def main():
                 except SystemExit:
                     pass
             # Provider cap id+7 applies after dedup/self filtering.
-            _seen_d = {str(s["subjectId"])}
+            _seen_d = {clean_id(s.get("subjectId"))}
             cand_dubs = []
             for _x in dicts(cand.get("dubs")):
                 _dsid = clean_id(_x.get("subjectId")) or ""
@@ -398,8 +431,9 @@ def main():
         return v if isinstance(v, str) else (str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else "")
     usable = [i for i in items if clean_id(i.get("id"))
               and clean_id(i.get("id")) != clean_id(sid) and _s(i.get("name")).strip()
-              and not india.search((str(i.get("name")) + " " + str(i.get("countryName") or "")
-                                    + " " + str(i.get("genre") or "")).lower())]
+              and not india.search((_s(i.get("name"))[:2000].strip()[:500] + " "
+                                    + _s(i.get("countryName"))[:2000].strip()[:200].lower().replace(".", "")
+                                    + " " + _s(i.get("genre"))[:2000].strip()[:1000].lower()).lower())]
     check(usable, f"recommend movieItems has no usable id/name rows ({len(items)} items)")
 
     print(f"OK series={str(sid)[:20]} dubs={len(dubs)} epRows={len(valid)}/{len(rows)} recs={len(usable)}/{len(items)}")

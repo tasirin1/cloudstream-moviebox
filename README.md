@@ -2,7 +2,7 @@
 
 CloudStream 3 extensions for [movie-box.co](https://movie-box.co), talking to
 the same mobile BFF API as the official app (`api*.aoneroom.com`,
-`wefeed-mobile-bff`) plus the web H5 API for series streams.
+fallback `api.inprovider.com`, `wefeed-mobile-bff`) plus the web H5 API for series streams.
 
 Standalone repository maintained by `tasirin1`, originally based on
 [Rennvol/cloudstream-moviebox](https://github.com/Rennvol/cloudstream-moviebox),
@@ -60,7 +60,8 @@ python3 MovieBoxHD/selfcheck_links.py  # links are real media, not the bumper cl
 
 ## How it works
 
-The provider signs every request against `api*.aoneroom.com/wefeed-mobile-bff`:
+The provider signs every request against `api*.aoneroom.com/wefeed-mobile-bff`
+(fallback host `api.inprovider.com`):
 
 - `x-client-token` = `<timestamp_ms>,<md5(reverse(timestamp_ms))>`
 - `x-tr-signature` = `hmac-md5(canonical_string, key)` base64, prefixed `ts|2|`

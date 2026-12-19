@@ -654,26 +654,27 @@ class MovieBoxProvider : MainAPI() {
         // Series: seasons come from season-info, one call per dub (language variant).
         // Cap dub variants too: total episodes are bounded below, but
         // each dub is also a season-info request.
-        if (data.optJSONArray("dubs")?.objects()?.none {
-                val d = cleanId(it.optString("subjectId")); d != null && d != id
-            } != false) {
-            dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")
-                ?.optJSONArray("dubs")?.let { altDubs ->
-                    if (altDubs.objects().any { d ->
-                        val ds = cleanId(d.optString("subjectId")); ds != null && ds != id
-                    }) {
-                        val merged = org.json.JSONArray()
-                        val seenDub = mutableSetOf<String>()
-                        listOf(data.optJSONArray("dubs"), altDubs).forEach { arr ->
-                            arr?.objects()?.forEach { d ->
-                                val ds = cleanId(d.optString("subjectId"))
-                                if (ds != null && seenDub.add(ds)) merged.put(d)
-                            }
+        dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")
+            ?.optJSONArray("dubs")?.let { altDubs ->
+                if (altDubs.objects().isNotEmpty()) {
+                    val bySid = linkedMapOf<String, JSONObject>()
+                    listOf(data.optJSONArray("dubs"), altDubs).forEach { arr ->
+                        arr?.objects()?.forEach { d ->
+                            val ds = cleanId(d.optString("subjectId")) ?: return@forEach
+                            val cur = bySid[ds]
+                            val better = cur == null ||
+                                (cur.optString("lanName").isBlank() && d.optString("lanName").isNotBlank()) ||
+                                (!cur.optBoolean("original") && d.optBoolean("original"))
+                            if (better) bySid[ds] = d
                         }
-                        if (merged.length() > 0) data.put("dubs", merged)
+                    }
+                    if (bySid.isNotEmpty()) {
+                        val merged = org.json.JSONArray()
+                        bySid.values.forEach { merged.put(it) }
+                        data.put("dubs", merged)
                     }
                 }
-        }
+            }
         val subjectIds = mutableListOf(id)
         val dubNames = mutableMapOf<String, String>()
         data.optJSONArray("dubs")?.objects()?.forEach { dub ->
@@ -728,10 +729,8 @@ class MovieBoxProvider : MainAPI() {
 
         val episodes = mutableListOf<Episode>()
         val seen = mutableSetOf<String>()
-        val sidsWithEpisodes = mutableSetOf<String>()
         for (sid in subjectIds) {
             if (episodes.size >= 10000) break
-            val beforeSid = episodes.size
             val seasons = dataOfOrNull("/wefeed-mobile-bff/subject-api/season-info?subjectId=${Uri.encode(sid)}")
                 ?.optJSONArray("seasons")?.objects() ?: emptyList()
             var seasonCount = 0
@@ -764,12 +763,11 @@ class MovieBoxProvider : MainAPI() {
                     }, false)
                 }
             }
-            if (episodes.size > beforeSid) sidsWithEpisodes += sid
         }
         for (sid in subjectIds) {
-            if (sid in sidsWithEpisodes || episodes.size >= 10000) continue
-            // Follow the resource pager: season-info failing for one dub
-            // must not hide that dub's episodes.
+            if (episodes.size >= 10000) break
+            // Always merge the resource pager (dedup via seen): partial
+            // season-info must not hide later seasons either.
             val list = if (sid == id) titleResourceItems else {
                 val items = mutableListOf<JSONObject>()
                 var fpage = 1
@@ -899,6 +897,9 @@ class MovieBoxProvider : MainAPI() {
                 low6.startsWith("fea") || low6.startsWith("feb") ||
                 low6.startsWith("fc") || low6.startsWith("fd") || low6.startsWith("ff")) return false
             if (low6.contains(".")) {
+                val hexGroups = low6.split(":").filter { it.isNotEmpty() && !it.contains(".") }
+                if (hexGroups.size > 6 || hexGroups.any { it.length > 4 }) return false
+                if (!low6.contains("::") && hexGroups.size != 6) return false
                 val v4 = low6.substringAfterLast(":")
                 val oct = v4.split(".").map { it.toIntOrNull() }
                 if (oct.size != 4 || oct.any { it == null || it !in 0..255 }) return false
@@ -918,7 +919,8 @@ class MovieBoxProvider : MainAPI() {
                     if (hi != null && lo != null) {
                         val o1 = hi shr 8; val o2 = hi and 255
                         if (o1 in listOf(0, 10, 127) || (o1 == 172 && o2 in 16..31) ||
-                            (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254)) return false
+                            (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254) ||
+                            (o1 == 100 && o2 in 64..127) || o1 >= 224) return false
                     }
                 }
             }
@@ -986,9 +988,8 @@ class MovieBoxProvider : MainAPI() {
         val captionLinkSeen = mutableSetOf<Pair<String, String>>()
         suspend fun collectFromPlayInfo(sid: String, se: Int, ep: Int) {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
-            val streams = play.optJSONArray("streams")?.objects()
-                ?.takeIf { list -> list.any { isPlayableUrl(it.optString("url")) } }
-                ?: play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()
+            val streams = (play.optJSONArray("streams")?.objects() ?: emptyList()) +
+                (play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList())
             var streamCount = 0
             streams.forEach { stream ->
                 if (streamCount >= 30 && captionBudget <= 0) return@forEach
@@ -1010,10 +1011,10 @@ class MovieBoxProvider : MainAPI() {
                 }
                 val streamId = stream.optString("id").takeIf { it.length <= 200 } ?: ""
                 val alreadySent = link != null && (link in seenLinks || link in seenSignedUrls)
-                val captionWorthy = (sentFresh || alreadySent) &&
-                    link != null && captionLinkSeen.add(sid to link)
+                val captionWorthy = (sentFresh || alreadySent) && link != null
                 if (captionWorthy && streamId.isNotBlank() && captionBudget > 0 &&
-                    captionSeenAll.add(sid to streamId)) {
+                    captionSeenAll.add(sid to streamId) &&
+                    captionLinkSeen.add(sid to link!!)) {
                     captionBudget--
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
@@ -1032,8 +1033,13 @@ class MovieBoxProvider : MainAPI() {
         var detail = dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
         fun usableDetectors(o: JSONObject?) = o?.optJSONArray("resourceDetectors")?.objects()?.any { d ->
             (episode == 0 && isPlayableUrl(d.optString("downloadUrl"))) ||
-                d.optJSONArray("resolutionList")?.objects()?.any {
-                    isPlayableUrl(it.optString("resourceLink")) || isPlayableUrl(it.optString("url"))
+                d.optJSONArray("resolutionList")?.objects()?.any { res ->
+                    val resEp = res.optInt("episode", res.optInt("ep", 0))
+                    val resSe = res.optInt("se", 0)
+                    val wanted = listOf(episode, season * 100 + episode, season * 10000 + episode)
+                    (episode == 0 || resEp == 0 || resEp in wanted) &&
+                        (episode == 0 || resSe == 0 || resSe == season) &&
+                        (isPlayableUrl(res.optString("resourceLink")) || isPlayableUrl(res.optString("url")))
                 } == true
         } == true
         fun usableDubs(o: JSONObject?) =
@@ -1058,15 +1064,22 @@ class MovieBoxProvider : MainAPI() {
                         if (!usableDetectors(cur) && usableDetectors(alt))
                             cur.put("resourceDetectors", alt.optJSONArray("resourceDetectors"))
                         if (usableDubs(alt)) {
-                            val merged = org.json.JSONArray()
-                            val seenDub = mutableSetOf<String>()
+                            val bySid = linkedMapOf<String, JSONObject>()
                             listOf(cur, alt).forEach { src ->
                                 src.optJSONArray("dubs")?.objects()?.forEach { d ->
-                                    val ds = cleanId(d.optString("subjectId"))
-                                    if (ds != null && seenDub.add(ds)) merged.put(d)
+                                    val ds = cleanId(d.optString("subjectId")) ?: return@forEach
+                                    val old = bySid[ds]
+                                    val better = old == null ||
+                                        (old.optString("lanName").isBlank() && d.optString("lanName").isNotBlank()) ||
+                                        (!old.optBoolean("original") && d.optBoolean("original"))
+                                    if (better) bySid[ds] = d
                                 }
                             }
-                            if (merged.length() > 0) cur.put("dubs", merged)
+                            if (bySid.isNotEmpty()) {
+                                val merged = org.json.JSONArray()
+                                bySid.values.forEach { merged.put(it) }
+                                cur.put("dubs", merged)
+                            }
                         }
                         cur
                     }

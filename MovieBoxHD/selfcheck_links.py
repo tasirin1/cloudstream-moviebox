@@ -92,7 +92,15 @@ def json_depth_ok(raw):
 def clean_id(v):
     if isinstance(v, bool) or not isinstance(v, (str, int, float)):
         return None
-    s = str(v).strip()
+    if isinstance(v, float) or (isinstance(v, int) and abs(v) >= 2**63):
+        v = float(v); ax = abs(v)
+        if ax != 0 and (ax >= 1e7 or ax < 1e-3):
+            m, e = f"{v:.15e}".split("e"); m = m.rstrip("0")
+            s = f"{m + '0' if m.endswith('.') else m}E{int(e)}"
+        else:
+            s = repr(v)
+    else:
+        s = str(v).strip()
     if not s or len(s) > 100 or any(c == "|" or ord(c) <= 32 or ord(c) == 127 for c in s):
         return None
     return s
@@ -260,6 +268,11 @@ def playable(url):
         if low6 in ("::1", "0:0:0:0:0:0:0:1", "::") or low6.startswith(("fe8", "fe9", "fea", "feb", "fc", "fd", "ff")):
             return False
         if "." in low6:
+            _hex = [g for g in low6.split(":") if g and "." not in g]
+            if len(_hex) > 6 or any(len(g) > 4 for g in _hex):
+                return False
+            if "::" not in low6 and len(_hex) != 6:
+                return False
             v4 = low6.rsplit(":", 1)[1]
             parts = v4.split(".")
             if len(parts) != 4 or not all(x.isascii() and x.isdigit() and len(x) <= 3 and int(x) <= 255 for x in parts):
@@ -296,7 +309,7 @@ def playable(url):
         if any(len(lb) > 63 for lb in labels):
             return False
         if any(not lb or lb.startswith("-") or lb.endswith("-") or
-               any(not ((c.isascii() and c.isalnum()) or c == "-") for c in lb) for lb in labels):
+               any(not (c.isalnum() or c == "-") for c in lb) for lb in labels):
             return False
         if any(lb.lower().startswith("0x") for lb in labels):
             return False
