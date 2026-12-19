@@ -1220,7 +1220,7 @@ class MovieBoxProvider : MainAPI() {
                 var sentFresh = false
                 if (link != null) {
                     val quality = qualityOf(stream.optString("resolutions"))
-                    val cookie = stream.optString("signCookie").takeIf { it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } } ?: ""
+                    val cookie = stream.optString("signCookie").takeIf { !it.equals("null", true) && it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } } ?: ""
                     val fresh = streamCount < 30 && (if (cookie.isNotBlank()) seenSignedLinks.add(link to cookie)
                         else link !in seenSignedUrls && seenLinks.add(link))
                     if (fresh) {
