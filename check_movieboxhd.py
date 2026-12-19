@@ -417,7 +417,7 @@ def data_of(root, allow_subject=True):
         _keys = ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons")
         for key in ("data", "subject"):
             val = root.get(key)
-            if isinstance(val, dict) and any(k in val and ktrim(java_str(val[k])) not in ("", "{}", "[]", "0", '[""]') for k in _keys):
+            if isinstance(val, dict) and any(k in val and ktrim(java_str(val[k])) not in ("", "{}", "[]", "0", '[""]', "[{}]") for k in _keys):
                 return val
         for key in ("data", "subject"):
             val = root.get(key)
@@ -451,7 +451,7 @@ def subjects_of(node):
         else:
             for key, val in o.items():
                 if key not in by_id[k] or by_id[k][key] is None or \
-                        (java_str(by_id[k][key]) in ('', '{}', '[]', '0', '0000') or (isinstance(by_id[k][key], dict) and not ktrim(java_str(by_id[k][key].get('url'))) and isinstance(val, dict) and ktrim(java_str(val.get('url')))) or (isinstance(by_id[k][key], list) and all(not ktrim(java_str(v)) for v in by_id[k][key]))) and java_str(val) not in ('', '{}', '[]'):
+                        (not ktrim(java_str(by_id[k][key])) or java_str(by_id[k][key]) in ('{}', '[]', '0', '0000') or (isinstance(by_id[k][key], dict) and not ktrim(java_str(by_id[k][key].get('url'))) and isinstance(val, dict) and ktrim(java_str(val.get('url')))) or (isinstance(by_id[k][key], list) and all(not ktrim(java_str(v)) for v in by_id[k][key]))) and java_str(val) not in ('', '{}', '[]'):
                     by_id[k][key] = val
     return order
 
@@ -499,7 +499,12 @@ def main():
             if opt_int(s.get("subjectType"), 1) not in (2, 7):
                 continue
             try:
-                cand = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(clean_id(s.get("subjectId")) or "")}"))
+                _root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(clean_id(s.get("subjectId")) or "")}")
+                cand = data_of(_root)
+                if isinstance(_root, dict) and isinstance(_root.get("subject"), dict):
+                    for _k, _v in _root["subject"].items():
+                        if _k not in cand or not ktrim(java_str(cand[_k])) or java_str(cand[_k]) in ("{}", "[]", "0"):
+                            cand[_k] = _v
             except SystemExit as e:
                 if "deadline" in str(e):
                     raise

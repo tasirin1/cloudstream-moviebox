@@ -467,6 +467,7 @@ class MovieBoxHDProvider : MainAPI() {
 
     private var lastSubjectsRaw = 0
     private fun subjectsOf(node: JSONObject?): List<JSONObject> {
+        lastSubjectsRaw = 0
         node ?: return emptyList()
         val out = mutableListOf<JSONObject>()
         fun addAll(arr: JSONArray?) {
@@ -550,7 +551,7 @@ class MovieBoxHDProvider : MainAPI() {
         if (filterContent && !allowedContent(strictWestern)) return null
         val type = if (optInt("subjectType", 1) in listOf(2, 7)) TvType.TvSeries else TvType.Movie
         if (onlyType != null && type != onlyType) return null
-        val cover = optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) }
+        val cover = optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: optString("cover").takeIf { validHttpUrl(it) }
         val year = optString("releaseDate").trim().take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
         return if (type == TvType.TvSeries) newTvSeriesSearchResponse(title, "$id|0|0", type) {
             posterUrl = cover
@@ -682,7 +683,7 @@ class MovieBoxHDProvider : MainAPI() {
         val releaseDate = data.optString("releaseDate")
         val year = releaseDate.trim().take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
         val tags = data.optString("genre").trim().take(1000).split(",").map { it.trim().take(50) }.filter { it.isNotEmpty() }.take(20)
-        val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) }
+        val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: data.optString("cover").takeIf { validHttpUrl(it) }
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7)
         val score = data.optString("imdbRatingValue").trim().take(20).toDoubleOrNull()
             ?.takeIf { it in 0.0..10.0 }?.let { Score.from10(it.toString()) }
@@ -737,7 +738,7 @@ class MovieBoxHDProvider : MainAPI() {
         val subjectIds = mutableListOf(id)
         val dubNames = mutableMapOf<String, String>()
         val originalSids = mutableSetOf<String>()
-        data.optJSONArray("dubs")?.objects()?.forEach { dub ->
+        data.optJSONArray("dubs")?.objects()?.sortedByDescending { it.optBoolean("original") }?.forEach { dub ->
             val dsid = cleanId(dub.optString("subjectId")) ?: return@forEach
             if (dsid !in subjectIds && subjectIds.size < 8) subjectIds += dsid
             if (dsid !in subjectIds) return@forEach
@@ -1163,9 +1164,9 @@ class MovieBoxHDProvider : MainAPI() {
                 .values.map { group ->
                     val best = group.maxBy { st ->
                         st.optString("resolutions").trim().take(200).split(",")
-                            .mapNotNull { it.trim().toIntOrNull()?.takeIf { q -> q in 1..4320 } }.maxOrNull() ?: 0
+                            .mapNotNull { it.trim().removeSuffix("p").removeSuffix("P").substringAfter("x").substringAfter("X").toIntOrNull()?.takeIf { q -> q in 1..4320 } }.maxOrNull() ?: 0
                     }
-                    val ids = group.map { it.optString("id") }.filter { it.isNotBlank() && it.length <= 200 }.distinct()
+                    val ids = group.map { it.optString("id") }.filter { it.isNotBlank() && it.length <= 200 }.distinct().take(3)
                     if ((best.optString("id").isBlank() || best.optString("id").length > 200) && ids.isNotEmpty())
                         best.put("id", ids.first())
                     best.put("_altIds", ids.joinToString(","))
@@ -1178,7 +1179,7 @@ class MovieBoxHDProvider : MainAPI() {
                 var sentFresh = false
                 if (link != null) {
                     val quality = stream.optString("resolutions").trim().take(200)
-                        .split(",").mapNotNull { it.trim().toIntOrNull()?.takeIf { q -> q in 1..4320 } }.maxOrNull() ?: 0
+                        .split(",").mapNotNull { it.trim().removeSuffix("p").removeSuffix("P").substringAfter("x").substringAfter("X").toIntOrNull()?.takeIf { q -> q in 1..4320 } }.maxOrNull() ?: 0
                     val cookie = stream.optString("signCookie").takeIf { it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } } ?: ""
                     val fresh = streamCount < 30 && (if (cookie.isNotBlank()) seenSignedLinks.add(link to cookie)
                         else seenLinks.add(link))
@@ -1315,14 +1316,14 @@ class MovieBoxHDProvider : MainAPI() {
             var webCount = 0
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()
                 ?.groupBy { listOf(it.optString("url"), it.optString("signCookie")) }
-                ?.values?.map { g -> g.maxBy { st -> st.optString("resolutions").trim().take(200).split(",").mapNotNull { it.trim().toIntOrNull()?.takeIf { q -> q in 1..4320 } }.maxOrNull() ?: 0 } }
+                ?.values?.map { g -> g.maxBy { st -> st.optString("resolutions").trim().take(200).split(",").mapNotNull { it.trim().removeSuffix("p").removeSuffix("P").substringAfter("x").substringAfter("X").toIntOrNull()?.takeIf { q -> q in 1..4320 } }.maxOrNull() ?: 0 } }
                 ?.forEach { stream ->
                 if (webCount >= 30) return@forEach
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
                 // One file, one label: the highest listed resolution. Sending
                 // the same URL once per resolution only fakes quality choices.
                 val quality = stream.optString("resolutions").trim().take(200).split(",")
-                    .mapNotNull { it.trim().toIntOrNull()?.takeIf { q -> q in 1..4320 } }
+                    .mapNotNull { it.trim().removeSuffix("p").removeSuffix("P").substringAfter("x").substringAfter("X").toIntOrNull()?.takeIf { q -> q in 1..4320 } }
                     .maxOrNull() ?: 0
                 // series H5 CDN needs movie-box.co Referer; api6 mobile CDN rejects it
                 val webCookieKey = stream.optString("signCookie").takeIf { it.isNotBlank() && it.length <= 4096 } ?: ""
@@ -1372,8 +1373,14 @@ class MovieBoxHDProvider : MainAPI() {
 
         // 2. Per-episode resources.
         for (sid in resourceSids) {
-            val list = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(sid)}&se=$season&ep=$episode")
-                ?.optJSONArray("list")?.objects() ?: emptyList()
+            val list = mutableListOf<JSONObject>()
+            var resPage = 1
+            while (resPage <= 10) {
+                val resData = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(sid)}&se=$season&ep=$episode&page=$resPage") ?: break
+                list += resData.optJSONArray("list")?.objects().orEmpty()
+                if (resData.optJSONObject("pager")?.optBoolean("hasMore", false) != true) break
+                resPage++
+            }
             val wanted = listOf(season * 10000 + episode, season * 100 + episode, episode)
             // Unknown episode (0) is acceptable; a different episode is not.
             // Never fall back to the whole list: that plays the wrong episode.
