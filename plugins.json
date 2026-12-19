@@ -1,25 +1,5 @@
 [
     {
-        "fileHash": "sha256-1548aec92494b089d6f42bccd12450e741688e1ba142f44f0912573d6ba69315",
-        "apiVersion": 1,
-        "repositoryUrl": "https://github.com/tasirin1/cloudstream-moviebox",
-        "fileSize": 24943,
-        "status": 1,
-        "language": "id",
-        "authors": [
-            "Rennvol"
-        ],
-        "tvTypes": [
-            "Movie",
-            "TvSeries"
-        ],
-        "version": 3,
-        "internalName": "Dlidix",
-        "description": "Dlidix (idlixku.com) - film & series, subtitle, HLS hingga 1080p",
-        "url": "https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/Dlidix.cs3",
-        "name": "Dlidix"
-    },
-    {
         "fileHash": "sha256-eb64973a6daf3dac3822d4491c9d6e6cf140714d547f1a7ccad8d1e040bd356c",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/tasirin1/cloudstream-moviebox",
@@ -58,25 +38,5 @@
         "description": "MovieBoxHD (moviebox.ph) - kategori sama web, termasuk India",
         "url": "https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/MovieBoxHD.cs3",
         "name": "MovieBoxHD"
-    },
-    {
-        "fileHash": "sha256-2b7d7a7183d9191600e55c4758cc6caaf36cc93661d09de68e4dfbef4b0eeca3",
-        "apiVersion": 1,
-        "repositoryUrl": "https://github.com/tasirin1/cloudstream-moviebox",
-        "fileSize": 28679,
-        "status": 3,
-        "language": "id",
-        "authors": [
-            "Rennvol"
-        ],
-        "tvTypes": [
-            "Movie",
-            "TvSeries"
-        ],
-        "version": 6,
-        "internalName": "NontonWok",
-        "description": "NontonWok (nonton.work) - movies and series, Indonesian content",
-        "url": "https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/NontonWok.cs3",
-        "name": "NontonWok"
     }
 ]
