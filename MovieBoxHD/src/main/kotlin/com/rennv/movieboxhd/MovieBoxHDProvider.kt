@@ -714,6 +714,20 @@ class MovieBoxHDProvider : MainAPI() {
             dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")
                 ?.let { detail = it }
         }
+        // Dub labels first: webPlay/detector links below use them too.
+        val resourceSids = linkedSetOf(id)
+        detail?.optJSONArray("dubs")?.objects()?.forEach { dub ->
+            val sid = dub.optString("subjectId")
+            if (sid.isNotBlank() && resourceSids.size < 8) {
+                resourceSids += sid
+                if (dub.optBoolean("original")) {
+                    dubLabels[sid] = dub.optString("lanName").takeIf { it.isNotBlank() } ?: "Original"
+                } else {
+                    dub.optString("lanName").takeIf { it.isNotBlank() }?.let { dubLabels[sid] = it }
+                }
+            }
+        }
+        if (resourceSids.size > 1 && id !in dubLabels) dubLabels[id] = "Original"
         val detailPath = detail?.optString("detailUrl").orEmpty().trimEnd('/').substringAfterLast("/").substringBefore("?")
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()?.forEach { stream ->
@@ -757,20 +771,6 @@ class MovieBoxHDProvider : MainAPI() {
         }
 
         // 2. Per-episode resources.
-        val resourceSids = linkedSetOf(id)
-        detail?.optJSONArray("dubs")?.objects()?.forEach { dub ->
-            val sid = dub.optString("subjectId")
-            if (sid.isNotBlank()) {
-                resourceSids += sid
-                if (dub.optBoolean("original")) {
-                    // Label the main id too, so its links are not the
-                    // only unlabelled ones next to labelled dubs.
-                    dubLabels[sid] = dub.optString("lanName").takeIf { it.isNotBlank() } ?: "Original"
-                } else {
-                    dub.optString("lanName").takeIf { it.isNotBlank() }?.let { dubLabels[sid] = it }
-                }
-            }
-        }
         for (sid in resourceSids) {
             val list = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(sid)}&se=$season&ep=$episode")
                 ?.optJSONArray("list")?.objects() ?: emptyList()
