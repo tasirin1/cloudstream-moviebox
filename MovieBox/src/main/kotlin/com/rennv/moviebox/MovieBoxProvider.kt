@@ -369,6 +369,8 @@ class MovieBoxProvider : MainAPI() {
             val gen = identityGen
             try {
                 request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap = true)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 bootstrapFailedGen = gen
                 bootstrapFailedAt = System.currentTimeMillis()
@@ -853,7 +855,7 @@ class MovieBoxProvider : MainAPI() {
         }
         val detailPath = detail?.optString("detailUrl").orEmpty().trimEnd('/').substringAfterLast("/").substringBefore("?")
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
-            webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()?.forEach { stream ->
+            webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()?.take(30)?.forEach { stream ->
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
                 // One file, one label: the highest listed resolution. Sending
                 // the same URL once per resolution only fakes quality choices.
@@ -868,8 +870,8 @@ class MovieBoxProvider : MainAPI() {
             }
         }
 
-        detail?.optJSONArray("resourceDetectors")?.objects()?.forEach { detector ->
-            detector.optJSONArray("resolutionList")?.objects()?.forEach { res ->
+        detail?.optJSONArray("resourceDetectors")?.objects()?.take(50)?.forEach { detector ->
+            detector.optJSONArray("resolutionList")?.objects()?.take(50)?.forEach { res ->
                 val resEpisode = res.optInt("episode", 0)
                 val resSeason = res.optInt("se", 0)
                 // Episode may be plain (5), season*100+ep (205) or
@@ -906,10 +908,10 @@ class MovieBoxProvider : MainAPI() {
                     val itemSe = it.optInt("se", 0)
                     (e == 0 || e in wanted) && (itemSe == 0 || itemSe == season)
                 }
-            chosen.forEach { item ->
+            chosen.take(100).forEach { item ->
                 // Captions count even when this item's link is a
                 // placeholder; a playable link may come from elsewhere.
-                item.optJSONArray("extCaptions")?.objects()?.forEach { captionCallback(it, subtitleCallback, seenSubs) }
+                item.optJSONArray("extCaptions")?.objects()?.take(50)?.forEach { captionCallback(it, subtitleCallback, seenSubs) }
                 val link = item.optString("resourceLink").takeIf { isPlayableUrl(it) }
                     ?: item.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
                 if (seenLinks.add(link)) {

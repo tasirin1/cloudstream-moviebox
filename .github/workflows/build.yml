@@ -151,8 +151,8 @@ jobs:
               try:
                   with zipfile.ZipFile(name) as z:
                       zipped = z.namelist()
-                      if "classes.dex" not in zipped:
-                          bad.append(f"{name}: no classes.dex inside")
+                      if sorted(zipped) != ["classes.dex", "manifest.json"]:
+                          bad.append(f"{name}: cs3 entries {sorted(zipped)} != [classes.dex, manifest.json]")
                       manifest = json.loads(z.read("manifest.json"))
                       dex = z.read("classes.dex") if "classes.dex" in zipped else b""
                   if manifest.get("name") != e.get("name"):
@@ -244,8 +244,17 @@ jobs:
           # old publish must never roll builds back to older versions.
           python3 - <<'PY'
           import json, sys
+          import hashlib, os
+          if sorted(os.listdir("staged")) != ["MovieBox.cs3", "MovieBoxHD.cs3", "plugins.json", "repo.json"]:
+              sys.exit(f"staged file set {sorted(os.listdir('staged'))} != expected 4 files")
           old = {e["name"]: e for e in json.load(open("builds/plugins.json"))}
           new = {e["name"]: e for e in json.load(open("staged/plugins.json"))}
+          if sorted(new) != ["MovieBox", "MovieBoxHD"]:
+              sys.exit(f"staged plugin set {sorted(new)} != [MovieBox, MovieBoxHD]")
+          for name, e in new.items():
+              h = "sha256-" + hashlib.sha256(open(f"staged/{name}.cs3", "rb").read()).hexdigest()
+              if h != e.get("fileHash"):
+                  sys.exit(f"{name}: staged cs3 hash != plugins.json fileHash")
           for name, e in new.items():
               version = e["version"]
               if version < old.get(name, {}).get("version", 0):

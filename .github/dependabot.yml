@@ -4,6 +4,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 3
+    groups:
+      actions:
+        patterns: ["*"]
   - package-ecosystem: "gradle"
     directory: "/"
     schedule:
@@ -19,3 +23,7 @@ updates:
       # Kotlin 2.5 needs a newer Gradle than the held 8.13; revisit
       # together with the AGP/Gradle major bump.
       - dependency-name: "org.jetbrains.kotlin:kotlin-gradle-plugin"
+        versions: [">=2.4"]
+      # OkHttp 5.4+ needs compileSdk 37; held with the SDK 35 target.
+      - dependency-name: "com.squareup.okhttp3:okhttp"
+        versions: [">=5.4"]

@@ -244,7 +244,17 @@ def main():
                 continue
             if str(cand.get("subjectId") or "") != str(s["subjectId"]):
                 continue
-            cand_dubs = dicts(cand.get("dubs"))[:7]  # provider cap: id + 7
+            # Provider cap id+7 applies after dedup/self filtering.
+            _seen_d = {str(s["subjectId"])}
+            cand_dubs = []
+            for _x in dicts(cand.get("dubs")):
+                _dsid = str(_x.get("subjectId") or "")
+                if not _dsid or _dsid in _seen_d:
+                    continue
+                _seen_d.add(_dsid)
+                cand_dubs.append(_x)
+                if len(cand_dubs) >= 7:
+                    break
             if any(x.get("subjectId") and str(x.get("subjectId")) != str(s["subjectId"])
                    and (str(x.get("lanName") or "").strip() or opt_bool(x.get("original")))
                    for x in cand_dubs):

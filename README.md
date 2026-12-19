@@ -1,6 +1,6 @@
 # cloudstream-moviebox
 
-CloudStream 3 extensions for [moviebox.ph](https://moviebox.ph), talking to
+CloudStream 3 extensions for [movie-box.co](https://movie-box.co), talking to
 the same mobile BFF API as the official app (`api*.aoneroom.com`,
 `wefeed-mobile-bff`) plus the web H5 API for series streams.
 
@@ -33,7 +33,7 @@ mirrors.
 
 ## Build
 
-Pushes to `main` (except docs/check-script-only changes) build the
+Pushes to `main` (except docs, check-script, dependabot-config, or .gitignore-only changes) build the
 `.cs3` files in GitHub Actions and publish them to the `builds` branch
 together with `plugins.json` and `repo.json`. Pull requests and manual
 runs on other branches build and verify without publishing; a manual

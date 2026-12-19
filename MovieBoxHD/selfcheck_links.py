@@ -202,10 +202,17 @@ def range_ok(url, headers=None):
             if "mpegurl" in ctype or url.split("?")[0].lower().endswith(".m3u8"):
                 if not body.lstrip().startswith(b"#EXTM3U"):
                     return False
-                # A bumper playlist is ~23s; require segment evidence
-                # beyond that when durations are visible.
+                # A bumper playlist is ~23s. Master playlists carry no
+                # durations: fetch more and judge segment evidence; a
+                # short first window must not fail a real film either.
+                if b"#EXT-X-STREAM-INF" in body and b"#EXTINF" not in body:
+                    return True  # master: variants judged via other links
                 durs = [float(x) for x in re.findall(rb"#EXTINF:([0-9.]+)", body)]
-                return not durs or sum(durs) > 60 or b"#EXT-X-STREAM-INF" in body
+                if sum(durs) > 60:
+                    return True
+                more = r.read(65536)
+                durs += [float(x) for x in re.findall(rb"#EXTINF:([0-9.]+)", more)]
+                return sum(durs) > 60 or (not durs and b"#EXT-X-ENDLIST" not in body + more)
             if "dash+xml" in ctype or url.split("?")[0].lower().endswith(".mpd"):
                 if b"<MPD" not in body:
                     return False
