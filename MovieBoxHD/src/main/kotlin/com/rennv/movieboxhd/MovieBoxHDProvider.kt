@@ -402,7 +402,7 @@ class MovieBoxHDProvider : MainAPI() {
     }
 
     private fun qualityOf(raw: String): Int =
-        raw.trim().take(200).split(',', ';', '|', ' ').mapNotNull { tok ->
+        raw.trim().trim('[', ']').take(200).split(',', ';', '|', ' ', '/').mapNotNull { tok ->
             val t = tok.trim().lowercase(Locale.ROOT)
             when {
                 t == "4k" || t == "uhd" -> 2160
@@ -424,7 +424,7 @@ class MovieBoxHDProvider : MainAPI() {
             if (picked != null && subj !== picked) {
                 val ks = subj.keys()
                 while (ks.hasNext()) { val k = ks.next()
-                    if (!picked.has(k) || picked.optString(k).isBlank() || picked.optString(k) in listOf("{}", "[]", "0", "[{}]"))
+                    if (!picked.has(k) || picked.optString(k).isBlank() || picked.optString(k) in listOf("{}", "[]", "0", "[{}]", "[{\"subjectId\":\"\"}]", "{\"url\":\"\"}"))
                         picked.put(k, subj.opt(k)) }
             }
         }
@@ -475,7 +475,16 @@ class MovieBoxHDProvider : MainAPI() {
 
     private fun jsonDepthOk(text: String): Boolean {
         var depth = 0; var inStr = false; var esc = false; var quote = '"'
-        for (ch in text) {
+        var i = 0
+        while (i < text.length) {
+            val ch = text[i]
+            if (!inStr && ch == '/' && i + 1 < text.length && text[i + 1] == '*') {
+                val end = text.indexOf("*/", i + 2); if (end < 0) break; i = end + 2; continue
+            }
+            if (!inStr && ch == '/' && i + 1 < text.length && text[i + 1] == '/') {
+                val end = text.indexOf('\n', i + 2); if (end < 0) break; i = end + 1; continue
+            }
+            i++
             if (inStr) {
                 if (esc) esc = false else if (ch == '\\') esc = true else if (ch == quote) inStr = false
             } else when (ch) {
@@ -571,7 +580,7 @@ class MovieBoxHDProvider : MainAPI() {
         val id = cleanId(optString("subjectId")) ?: return null
         val title = optString("title").trim().ifBlank { optString("name").trim() }.take(500).takeIf { it.isNotBlank() } ?: return null
         if (filterContent && !allowedContent(strictWestern)) return null
-        val type = if (optInt("subjectType", 1) in listOf(2, 7)) TvType.TvSeries else TvType.Movie
+        val type = if (optInt("subjectType", 1) in listOf(2, 7) || optString("subjectType").contains("serie", true) || optString("subjectType").contains("tv", true)) TvType.TvSeries else TvType.Movie
         if (onlyType != null && type != onlyType) return null
         val cover = optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: optString("cover").takeIf { validHttpUrl(it) }
         val year = optString("releaseDate").trim().take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
@@ -608,7 +617,7 @@ class MovieBoxHDProvider : MainAPI() {
         }
         recById.values.asSequence().mapNotNull { item ->
             val rid = cleanId(item.optString("id"))?.takeIf { it != id && seenRec.add(it) } ?: return@mapNotNull null
-            val rname = item.optString("name").trim().take(20000).takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val rname = item.optString("name").trim().take(20000).ifBlank { item.optString("title").trim().take(20000) }.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             // Recommendations obey the same content filter as home/search.
             val probe = JSONObject().put("title", rname)
                 .put("countryName", item.optString("countryName"))
@@ -706,7 +715,7 @@ class MovieBoxHDProvider : MainAPI() {
         val year = releaseDate.trim().take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
         val tags = data.optString("genre").trim().take(1000).split(",").map { it.trim().take(50) }.filter { it.isNotEmpty() }.take(20)
         val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: data.optString("cover").takeIf { validHttpUrl(it) }
-        val isSeries = data.optInt("subjectType", 1) in listOf(2, 7)
+        val isSeries = data.optInt("subjectType", 1) in listOf(2, 7) || data.optString("subjectType").contains("serie", true) || data.optString("subjectType").contains("tv", true)
         val score = data.optString("imdbRatingValue").trim().take(20).toDoubleOrNull()
             ?.takeIf { it in 0.0..10.0 }?.let { Score.from10(it.toString()) }
         val actors = data.optJSONArray("staffList")?.objects()
@@ -1276,7 +1285,7 @@ class MovieBoxHDProvider : MainAPI() {
                         if (usableDetailPath(alt))
                             cur.put("detailUrl", alt.optString("detailUrl"))
                         val mergedDet = org.json.JSONArray()
-                        val detSeen = mutableSetOf<String>()
+                        val detSeen = mutableSetOf<Int>()
                         listOf(cur, alt).forEach { src ->
                             src.optJSONArray("resourceDetectors")?.objects()?.forEach {
                                 fun canonOf(v: Any?): String = when (v) {
@@ -1285,7 +1294,7 @@ class MovieBoxHDProvider : MainAPI() {
                                     else -> v.toString()
                                 }
                                 val canon = canonOf(it)
-                                if (detSeen.add(canon)) mergedDet.put(it)
+                                if (detSeen.add(canon.hashCode())) mergedDet.put(it)
                             }
                         }
                         if (mergedDet.length() > 0) cur.put("resourceDetectors", mergedDet)

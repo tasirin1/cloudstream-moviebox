@@ -54,11 +54,11 @@ def json_loads_strict(t):
             except Exception:
                 _qs = []
                 def _keep(m):
-                    _qs.append(m.group(0)); return chr(34)+chr(0)+str(len(_qs)-1)+chr(0)+chr(34)
-                _t = re.sub(r'"(?:\\.|[^"\\])*"', _keep, t)
+                    _g=m.group(0); _qs.append(chr(34)+_g[1:-1].replace(chr(34),chr(92)+chr(34))+chr(34) if _g.startswith(chr(39)) else _g); return chr(34)+chr(0)+str(len(_qs)-1)+chr(0)+chr(34)
+                _t = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', _keep, t)
                 _u = re.sub(r'/\*.*?\*/', '', _t, flags=re.S)
-                _u = re.sub(r'([{,;]\s*)([A-Za-z_][\w]*)(\s*[:=])', r'\1"\2"\3', _u)
-                _u = re.sub(r',\s*([}\]])', r'\1', _u.replace(';', ',').replace('=', ':'))
+                _u = re.sub(r'([{,;]\s*)([A-Za-z_][\w]*)(\s*)[:=]', r'\1"\2"\3:', _u)
+                _u = re.sub(r',\s*([}\]])', r'\1', _u.replace(';', ','))
                 _u = re.sub(r':\s*([A-Za-z_][\w :/.\-@+#%&?=]*?)(\s*[,}])', r': "\1"\2', _u)
                 _u = re.sub(chr(34)+chr(0)+r'(\d+)'+chr(0)+chr(34), lambda m: _qs[int(m.group(1))], _u)
                 obj, _ = json.JSONDecoder(parse_constant=_reject_const).raw_decode(_u.lstrip())
@@ -639,6 +639,12 @@ def data_of(root, allow_subject=True):
         for key in ("data", "subject"):
             val = root.get(key)
             if isinstance(val, dict) and any(k in val and ktrim(java_str(val[k])) not in ("", "{}", "[]", "0", '[""]', "[{}]", '[{"subjectId":""}]') for k in _keys):
+                val = dict(val)
+                _subj = root.get("subject")
+                if isinstance(_subj, dict) and _subj is not root.get(key):
+                    for _k, _v in _subj.items():
+                        if _k not in val or not ktrim(java_str(val[_k])) or java_str(val[_k]) in ("{}", "[]", "0", "[{}]"):
+                            val[_k] = _v
                 return val
         for key in ("data", "subject"):
             val = root.get(key)
@@ -783,8 +789,20 @@ if __name__ == "__main__":
     check(streams, "play-info returned no streams (schema changed?)")
     check(any(playable(st.get("url")) for st in streams),
           "play-info streams all bumper/placeholder (no playable stream)")
-    check(any(range_ok(st["url"], {"Cookie": java_str(st.get("signCookie"))} if java_str(st.get("signCookie")).strip() and len(java_str(st.get("signCookie"))) <= 4096 and all(ord(c) == 9 or 32 <= ord(c) <= 126 for c in java_str(st.get("signCookie"))) else None) for st in streams if playable(st.get("url"))),
-          "play-info streams none streamable")
+    _streamable = any(range_ok(st["url"], {"Cookie": java_str(st.get("signCookie"))} if java_str(st.get("signCookie")).strip() and len(java_str(st.get("signCookie"))) <= 4096 and all(ord(c) == 9 or 32 <= ord(c) <= 126 for c in java_str(st.get("signCookie"))) else None) for st in streams if playable(st.get("url")))
+    if not _streamable:
+        for _dub in sorted(dicts(detail.get("dubs")), key=lambda _d: not opt_bool(_d.get("original")))[:7]:
+            _dsid = clean_id(_dub.get("subjectId"))
+            if not _dsid or _dsid == SID:
+                continue
+            try:
+                _dp = data_of(request(f"/wefeed-mobile-bff/subject-api/play-info?subjectId={_dsid}&se=0&ep=0"))
+            except SystemExit:
+                continue
+            _dst = [st for st in dicts(_dp.get("streams")) if playable(st.get("url"))][:30]
+            if any(range_ok(st["url"]) for st in _dst):
+                _streamable = True; break
+    check(_streamable, "play-info streams none streamable")
     if not all(isinstance(st.get("url"), str) and st["url"] for st in streams):
         print("WARN: play-info has stream(s) without url; provider ignores them")
     # Bumper/placeholder URLs must be rejected by the playable filter;
