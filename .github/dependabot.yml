@@ -12,3 +12,6 @@ updates:
       # AGP major waits for the Gradle major bump (held deliberately).
       - dependency-name: "com.android.tools.build:gradle"
         update-types: ["version-update:semver-major"]
+      # Kotlin 2.5 needs a newer Gradle than the held 8.13; revisit
+      # together with the AGP/Gradle major bump.
+      - dependency-name: "org.jetbrains.kotlin:kotlin-gradle-plugin"

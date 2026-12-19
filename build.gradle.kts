@@ -7,7 +7,7 @@ buildscript {
     // CloudStream gradle plugin, published from recloudstream/gradle via JitPack.
     // Only commit-sha coordinates resolve correctly; branch coordinates break
     // Gradle's module metadata check.
-    val csGradlePluginVersion = "81b1d424d"
+    val csGradlePluginVersion = "81b1d424d" // short commit: full-sha coordinate 404s on JitPack
 
     repositories {
         google()
@@ -17,10 +17,17 @@ buildscript {
             // JitPack only for the GitHub-built deps below; nothing else
             // may resolve from there.
             content {
-                includeGroup("com.github.recloudstream.gradle")
-                includeGroup("com.github.Blatzar")
-                includeGroup("com.github.vidstige")
+                includeModule("com.github.recloudstream.gradle", "gradle")
+                includeModule("com.github.vidstige", "jadb")
             }
+        }
+    }
+
+    configurations.classpath {
+        resolutionStrategy {
+            // Transitive of the CloudStream gradle plugin; pin the
+            // JitPack tag to its commit so it cannot move under us.
+            force("com.github.vidstige:jadb:6dd039aeb5eb2df31c73eacd04ef11eb8e73c3ba")
         }
     }
 
@@ -40,9 +47,7 @@ allprojects {
             // JitPack only for the GitHub-built deps below; nothing else
             // may resolve from there.
             content {
-                includeGroup("com.github.recloudstream.gradle")
-                includeGroup("com.github.Blatzar")
-                includeGroup("com.github.vidstige")
+                includeModule("com.github.Blatzar", "NiceHttp")
             }
         }
     }
@@ -89,14 +94,6 @@ subprojects {
                     "-Xannotation-default-target=param-property"
                 )
             }
-        }
-    }
-
-    configurations.all {
-        resolutionStrategy {
-            // Transitive of the CloudStream gradle plugin; pin the
-            // JitPack tag to its commit so it cannot move under us.
-            force("com.github.vidstige:jadb:6dd039aeb5eb2df31c73eacd04ef11eb8e73c3ba")
         }
     }
 

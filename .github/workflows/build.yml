@@ -40,6 +40,28 @@ jobs:
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
         with:
           gradle-version: "8.13"
+          # Short builds; a poisoned cache persisting across main
+          # builds is not worth the minute saved.
+          cache-disabled: true
+
+      - name: Verify provider sync
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+          pairs = [
+              ("MovieBoxHD/src/main/kotlin/com/rennv/movieboxhd/MovieBoxHDProvider.kt",
+               "MovieBox/src/main/kotlin/com/rennv/moviebox/MovieBoxProvider.kt"),
+              ("MovieBoxHD/src/main/kotlin/com/rennv/movieboxhd/MovieBoxHDPlugin.kt",
+               "MovieBox/src/main/kotlin/com/rennv/moviebox/MovieBoxPlugin.kt"),
+          ]
+          for hd, mb in pairs:
+              norm = pathlib.Path("src", hd).read_text().replace(
+                  "package com.rennv.movieboxhd", "package com.rennv.moviebox").replace(
+                  "MovieBoxHD", "MovieBox")
+              if norm != pathlib.Path("src", mb).read_text():
+                  sys.exit(f"{mb} out of sync with {hd}; sync MovieBox from MovieBoxHD")
+          print("OK: MovieBox in sync with MovieBoxHD")
+          PY
 
       - name: Build plugins
         run: |
@@ -59,6 +81,9 @@ jobs:
           # Old plugins.json must exist: without it the version-bump
           # gate below would silently never run.
           cp -f "$GITHUB_WORKSPACE/builds/plugins.json" /tmp/old-plugins.json
+          # Gradle ran before this: staged must start empty so nothing
+          # planted during the build can ride into the publish.
+          rm -rf "$GITHUB_WORKSPACE/staged"
           mkdir -p "$GITHUB_WORKSPACE/staged"
           find "$GITHUB_WORKSPACE/src" -mindepth 3 -maxdepth 3 -type f -name '*.cs3' \
             -exec cp -p {} "$GITHUB_WORKSPACE/staged/" \;
@@ -90,12 +115,13 @@ jobs:
                   bad.append(f"{e.get('name')}: url {e.get('url')} != {want_url}")
               if type(e.get("version")) is not int:
                   bad.append(f"{name}: version not int: {e.get('version')!r}")
-              if e.get("status") != 3:
+              if type(e.get("status")) is not int or e.get("status") != 3:
                   bad.append(f"{name}: status {e.get('status')} != 3 (Beta only)")
               if e.get("repositoryUrl") != "https://github.com/tasirin1/cloudstream-moviebox":
                   bad.append(f"{name}: repositoryUrl {e.get('repositoryUrl')}")
-              if not e.get("apiVersion") or not e.get("tvTypes") or not e.get("internalName"):
-                  bad.append(f"{name}: missing apiVersion/tvTypes/internalName")
+              if e.get("apiVersion") != 1 or e.get("tvTypes") != ["Movie", "TvSeries"] \
+                      or e.get("internalName") != e.get("name") or e.get("language") != "id":
+                  bad.append(f"{name}: apiVersion/tvTypes/internalName/language mismatch")
               if not os.path.isfile(name):
                   bad.append(f"{name}: MISSING")
                   continue
@@ -120,8 +146,18 @@ jobs:
                       bad.append(f"{name}: manifest name {manifest.get('name')}")
                   if manifest.get("version") != e.get("version"):
                       bad.append(f"{name}: manifest version {manifest.get('version')} != {e.get('version')}")
-                  if not str(manifest.get("pluginClassName", "")).endswith("Plugin"):
-                      bad.append(f"{name}: manifest pluginClassName {manifest.get('pluginClassName')}")
+                  want_class = f"com.rennv.{e.get('name', '').lower()}.{e.get('name')}Plugin"
+                  if manifest.get("pluginClassName") != want_class:
+                      bad.append(f"{name}: manifest pluginClassName {manifest.get('pluginClassName')} != {want_class}")
+                  if set(manifest) - {"name", "version", "pluginClassName", "requiresResources"}:
+                      bad.append(f"{name}: manifest extra fields {sorted(manifest)}")
+                  # Dex API gate: minSdk 21, STB is API 23. These names
+                  # in the dex string pool mean a too-new API slipped in
+                  # (putIfAbsent API 24 is the historical example).
+                  dex = z.read("classes.dex") if "classes.dex" in zipped else b""
+                  for marker in (b"putIfAbsent", b"java/time/", b"java/util/stream", b"removeIf"):
+                      if marker in dex:
+                          bad.append(f"{name}: dex references {marker.decode()} (API > 23 risk)")
               except Exception as ex:
                   bad.append(f"{name}: unreadable cs3/manifest: {ex}")
               prev = old.get(e.get("name"))
@@ -130,14 +166,14 @@ jobs:
                       bad.append(f"{name}: version went down {prev['version']} -> {e['version']}")
                   if prev["version"] == e["version"] and prev.get("fileHash") != h:
                       bad.append(f"{name}: changed but version still {e.get('version')}; bump version in build.gradle.kts")
-          for f in os.listdir("."):
-              if f.endswith((".cs3", ".jar")) and f not in listed:
-                  bad.append(f"{f}: orphan artifact not in plugins.json")
+          # Exact file set: nothing extra may ride into builds.
+          if sorted(os.listdir(".")) != ["MovieBox.cs3", "MovieBoxHD.cs3", "plugins.json", "repo.json"]:
+              bad.append(f"staged file set {sorted(os.listdir('.'))} != expected 4 files")
           # repo.json is what users paste into CloudStream: it must parse
           # and point at this branch's plugins.json.
           try:
               repo = json.load(open("repo.json"))
-              if repo.get("manifestVersion") != 1:
+              if type(repo.get("manifestVersion")) is not int or repo.get("manifestVersion") != 1:
                   bad.append(f"repo.json manifestVersion {repo.get('manifestVersion')} != 1")
               if repo.get("pluginLists") != ["https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/plugins.json"]:
                   bad.append(f"repo.json pluginLists wrong: {repo.get('pluginLists')}")
@@ -156,6 +192,7 @@ jobs:
           path: staged/
           if-no-files-found: error
           retention-days: 1
+          overwrite: true
 
   # Publish only from main; pull requests and manual runs on other
   # branches build and verify but never touch the production builds.
@@ -185,6 +222,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # Re-verify against builds as it stands NOW: a re-run of an
+          # old publish must never roll builds back to older versions.
+          python3 - <<'PY'
+          import json, sys
+          old = {e["name"]: e["version"] for e in json.load(open("builds/plugins.json"))}
+          new = {e["name"]: e["version"] for e in json.load(open("staged/plugins.json"))}
+          for name, version in new.items():
+              if version < old.get(name, 0):
+                  sys.exit(f"{name}: staged v{version} older than builds v{old[name]}; refusing rollback")
+          print(f"OK: staged {new} not older than builds {old}")
+          PY
           cd "$GITHUB_WORKSPACE/builds"
           # Whitelist: builds carries only generated artifacts, so any
           # stray file committed there is cleaned on the next publish.

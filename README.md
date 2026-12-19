@@ -36,10 +36,11 @@ mirrors.
 Pushes to `main` (except docs/check-script-only changes) build the
 `.cs3` files in GitHub Actions and publish them to the `builds` branch
 together with `plugins.json` and `repo.json`. Pull requests and manual
-runs on other branches build and verify without publishing. Actions are
+runs on other branches build and verify without publishing; a manual
+run on `main` publishes like a push. Actions are
 pinned by commit SHA; Dependabot proposes weekly updates.
 
-Local build (needs Android SDK, JDK 17, Gradle 8.13):
+Local build (needs Android SDK with `ANDROID_HOME` set, JDK 17, Gradle 8.13):
 
 ```
 gradle make makePluginsJson
@@ -86,14 +87,15 @@ on those codes, so long sessions recover without an app restart.
 | detail + movie files | `GET /wefeed-mobile-bff/subject-api/get` |
 | seasons | `GET /wefeed-mobile-bff/subject-api/season-info` |
 | episodes | `GET /wefeed-mobile-bff/subject-api/resource` |
-| streams + subtitles | `GET /wefeed-mobile-bff/subject-api/play-info`, `.../get-stream-captions` |
+| streams + subtitles | `GET /wefeed-mobile-bff/subject-api/play-info`, `.../get-stream-captions`, `.../get-ext-captions` |
 | series streams (web H5) | `GET movie-box.co/wefeed-h5api-bff/subject/play` |
 | recommendations (web H5) | `GET h5-api.aoneroom.com/wefeed-h5api-bff/subject/recommend` |
 
 ## Known limits
 
 - Movie links come from `resourceDetectors.resolutionList` (real multi-quality files).
-- Series episodes are served from `/subject-api/resource`. For some titles the API
+- Series streams come from the web H5 play endpoint, per-episode
+  resources, and signed play-info streams, in that order. For some titles the API
   answers with a short promo clip unless the account is VIP — that is server side, not
   a bug in the extension. Placeholder/bumper clips are filtered out.
 - Link signatures expire; they are regenerated on every request, so keep the extension
