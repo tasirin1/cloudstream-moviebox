@@ -221,7 +221,16 @@ class MovieBoxHDProvider : MainAPI() {
         // ponytail: one identity rotation per call; if the fresh id is banned too, surface the error.
         for (round in 0..1) {
             var banHit = false
-            if (!bootstrap) currentToken()
+            // Bootstrap is a helper, not a gate: if tab-operating dies,
+            // still try the real endpoint (it may hand out x-user too).
+            if (!bootstrap) {
+                try {
+                    currentToken()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                }
+            }
             // Atomic snapshot: gen/info/token are read under the same
             // lock rotation writes under, and the token is only used
             // when it was earned by this exact identity generation.
@@ -272,7 +281,10 @@ class MovieBoxHDProvider : MainAPI() {
                     continue
                 }
                 val errBody = try {
-                    (response.body?.string() ?: "").take(200)
+                    // Read at most 200 bytes: error pages can be huge.
+                    val buf = ByteArray(200)
+                    val n = response.body?.byteStream()?.use { it.read(buf) } ?: 0
+                    if (n > 0) String(buf, 0, n, Charsets.UTF_8) else ""
                 } catch (_: Exception) {
                     ""
                 }
@@ -301,12 +313,16 @@ class MovieBoxHDProvider : MainAPI() {
             }
             break
         }
-        throw Exception("MovieBoxHD request failed: $lastError")
+        throw Exception("MovieBoxHD permintaan gagal: $lastError")
     }
 
     private fun absorbToken(xUser: String, gen: Int) {
         try {
-            JSONObject(xUser).optString("token").takeIf { it.isNotBlank() }?.let { token ->
+            // Reject poison tokens (control chars / absurd length would
+            // make OkHttp refuse every later Authorization header).
+            JSONObject(xUser).optString("token")
+                .takeIf { it.isNotBlank() && it.length <= 4096 && it.all { c -> c.code in 33..126 } }
+                ?.let { token ->
                 synchronized(identityLock) {
                     if (identityGen == gen) {
                         bearer = token
@@ -402,11 +418,12 @@ class MovieBoxHDProvider : MainAPI() {
 
     private val westernCountries = setOf(
         "united states", "usa", "united kingdom", "uk", "canada", "australia", "new zealand",
-        "france", "germany", "spain", "italy", "ireland", "sweden", "norway", "denmark", "netherlands", "belgium", "austria", "switzerland", "poland", "portugal", "finland", "greece", "czech", "romania", "hungary", "iceland", "russia", "ukraine"
+        "france", "germany", "spain", "italy", "ireland", "sweden", "norway", "denmark", "netherlands", "belgium", "austria", "switzerland", "poland", "portugal", "finland", "greece", "czech", "romania", "hungary", "iceland", "russia", "ukraine",
+        "england", "scotland", "wales", "great britain", "america"
     )
 
     private val indiaRegex = Regex(
-        "\\b(india|pakistan|bangladesh|nepal|sri lanka|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)\\b"
+        "\\b(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)\\b"
     )
 
     private fun JSONObject.allowedContent(strictWestern: Boolean = false): Boolean {
@@ -533,7 +550,7 @@ class MovieBoxHDProvider : MainAPI() {
         val title = (if (trimmedTitle.endsWith("]") && trimmedTitle.contains(" ["))
             trimmedTitle.substringBeforeLast(" [") else trimmedTitle).trim()
             .ifBlank { trimmedTitle }
-        if (title.isBlank()) throw Exception("MovieBoxHD: title not found (id=$id)")
+        if (title.isBlank()) throw Exception("MovieBoxHD: judul tidak ditemukan (id=$id)")
         val plot = data.optString("description")
         val releaseDate = data.optString("releaseDate")
         val year = releaseDate.take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
@@ -573,7 +590,7 @@ class MovieBoxHDProvider : MainAPI() {
             val dsid = dub.optString("subjectId").takeIf { it.isNotBlank() } ?: return@forEach
             if (dsid !in subjectIds && subjectIds.size < 8) subjectIds += dsid
             if (dub.optBoolean("original")) {
-                if (dsid != id) dubNames[dsid] =
+                dubNames[dsid] =
                     dub.optString("lanName").takeIf { it.isNotBlank() } ?: "Original"
             } else {
                 dub.optString("lanName").takeIf { it.isNotBlank() }?.let { dubNames[dsid] = it }
@@ -587,8 +604,20 @@ class MovieBoxHDProvider : MainAPI() {
         while (page <= 10) {
             val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(id)}&se=1&ep=1&page=$page") ?: break
             res.optJSONArray("list")?.objects()?.forEach { item ->
-                val se = item.optInt("se", 0)
-                val ep = item.optInt("ep", 0)
+                // Same decode as the fallback episode list: field may be
+                // ep or episode, plain or se*100+ep / se*10000+ep.
+                val rawEp = item.optInt("episode", item.optInt("ep", 0))
+                val itemSe = item.optInt("se", 0)
+                val (se, ep) = when {
+                    itemSe > 0 && rawEp >= 10000 && rawEp / 10000 == itemSe && rawEp % 10000 != 0 ->
+                        itemSe to rawEp % 10000
+                    itemSe > 0 && rawEp >= 100 && rawEp / 100 == itemSe && rawEp % 100 != 0 ->
+                        itemSe to rawEp % 100
+                    itemSe > 0 -> itemSe to rawEp
+                    rawEp >= 10000 && rawEp % 10000 != 0 -> rawEp / 10000 to rawEp % 10000
+                    rawEp >= 100 && rawEp % 100 != 0 -> rawEp / 100 to rawEp % 100
+                    else -> 1 to rawEp
+                }
                 val t = item.optString("title").takeIf { it.isNotBlank() } ?: return@forEach
                 if (se in 1..100 && ep in 1..10000 && epTitles.size < 10000 &&
                     "$se|$ep" !in epTitles) epTitles["$se|$ep"] = t
@@ -613,7 +642,7 @@ class MovieBoxHDProvider : MainAPI() {
                 // alone still allow 100 seasons x 5000 eps x N dubs.
                 if (se !in 1..100) continue
                 if (episodes.size >= 10000) break
-                val maxEp = season.optInt("maxEp", 0).coerceIn(0, 5000)
+                val maxEp = season.optInt("maxEp", 0).coerceIn(0, 10000)
                 for (ep in 1..maxEp) {
                     if (episodes.size >= 10000) break
                     val key = "$sid|$se|$ep"
@@ -677,15 +706,22 @@ class MovieBoxHDProvider : MainAPI() {
             val a = m.groupValues[1].toIntOrNull() ?: return null
             val b = m.groupValues[2].toIntOrNull() ?: return null
             val total = if (m.groupValues[3].isNotEmpty()) a.toLong() * 60 + b else a.toLong()
-            return total.takeIf { it in 0..100000 }?.toInt()
+            return total.takeIf { it in 1..100000 }?.toInt()
         }
         Regex("(\\d+(?:\\.\\d+)?)\\s*h", RegexOption.IGNORE_CASE).find(value)?.let { hours ->
             val h = hours.groupValues[1].toDoubleOrNull() ?: return null
-            val minutes = Regex("(\\d+)\\s*m", RegexOption.IGNORE_CASE).find(value)?.groupValues?.get(1)?.toLongOrNull() ?: 0
-            return (h * 60 + minutes).toLong().takeIf { it in 0..100000 }?.toInt()
+            // "2h45" and "2h 45m" both carry the minutes after the hour.
+            val rest = value.substring(hours.range.last + 1)
+            val minutes = Regex("(\\d+)").find(rest)?.groupValues?.get(1)?.toLongOrNull() ?: 0
+            return (h * 60 + minutes).toLong().takeIf { it in 1..100000 }?.toInt()
+        }
+        // Seconds-only durations round up to a minute, not 45 minutes.
+        Regex("^(\\d+)\\s*s$", RegexOption.IGNORE_CASE).find(value.trim())?.let { sec ->
+            val v = sec.groupValues[1].toLongOrNull() ?: return null
+            return ((v + 59) / 60).takeIf { it in 1..100000 }?.toInt()
         }
         return Regex("(\\d+)").find(value)?.groupValues?.get(1)?.toLongOrNull()
-            ?.takeIf { it in 0..100000 }?.toInt()
+            ?.takeIf { it in 1..100000 }?.toInt()
     }
 
     private fun isPlayableUrl(url: String): Boolean {
@@ -852,7 +888,7 @@ class MovieBoxHDProvider : MainAPI() {
         if (!found) {
             val hasDetail = detail != null
             val detCount = detail?.optJSONArray("resourceDetectors")?.length() ?: 0
-            throw Exception("MovieBoxHD no links: id=$id se=$season ep=$episode detail=$hasDetail det=$detCount")
+            throw Exception("MovieBoxHD tidak ada link: id=$id se=$season ep=$episode detail=$hasDetail det=$detCount")
         }
         return true
     }
