@@ -632,14 +632,19 @@ class MovieBoxHDProvider : MainAPI() {
             detector.optJSONArray("resolutionList")?.objects()?.forEach { res ->
                 val resEpisode = res.optInt("episode", 0)
                 val resSeason = res.optInt("se", 0)
-                if (episode > 0 && resEpisode != 0 && resEpisode != episode) return@forEach
+                // Episode may be plain (5), season*100+ep (205) or
+                // season*10000+ep (20005); 0 means unknown.
+                val wantedEp = listOf(episode, season * 100 + episode, season * 10000 + episode)
+                if (episode > 0 && resEpisode != 0 && resEpisode !in wantedEp) return@forEach
                 if (episode > 0 && resSeason != 0 && resSeason != season) return@forEach
                 val link = res.optString("resourceLink").takeIf { isPlayableUrl(it) }
                     ?: res.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
                 callback(newVideoLink(link, res.optInt("resolution", detector.optInt("resolution", 0)), dub = dubTag(id)))
                 found = true
             }
-            val direct = detector.optString("downloadUrl").takeIf { isPlayableUrl(it) }
+            // No episode info on downloadUrl: only trust it for movies,
+            // otherwise it can be a different episode's file.
+            val direct = if (episode == 0) detector.optString("downloadUrl").takeIf { isPlayableUrl(it) } else null
             if (direct != null) {
                 callback(newVideoLink(direct, 0, dub = dubTag(id)))
                 found = true
@@ -660,8 +665,11 @@ class MovieBoxHDProvider : MainAPI() {
         for (sid in resourceSids) {
             val list = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=$sid&se=$season&ep=$episode")
                 ?.optJSONArray("list")?.objects() ?: emptyList()
-            val wanted = listOf(season * 10000 + episode, season * 100 + episode)
-            val chosen = list.filter { it.optInt("episode", 0) in wanted }.ifEmpty { list }
+            val wanted = listOf(season * 10000 + episode, season * 100 + episode, episode)
+            // Unknown episode (0) is acceptable; a different episode is not.
+            // Never fall back to the whole list: that plays the wrong episode.
+            val chosen = if (episode == 0) list
+                else list.filter { val e = it.optInt("episode", 0); e == 0 || e in wanted }
             chosen.forEach { item ->
                 val link = item.optString("resourceLink").takeIf { isPlayableUrl(it) }
                     ?: item.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
@@ -674,7 +682,6 @@ class MovieBoxHDProvider : MainAPI() {
         // 3. Signed streams (dubs/lang variants included).
         for (sid in resourceSids) {
             collectFromPlayInfo(sid, season, episode)
-            if (episode > 0 && !found) collectFromPlayInfo(sid, 0, 0)
         }
 
         if (!found) {
