@@ -56,7 +56,7 @@ def json_loads_strict(t):
                 def _keep(m):
                     _g=m.group(0); _qs.append(chr(34)+_g[1:-1].replace(chr(92)+chr(39),chr(39)).replace(chr(34),chr(92)+chr(34))+chr(34) if _g.startswith(chr(39)) else _g); return chr(34)+chr(0)+str(len(_qs)-1)+chr(0)+chr(34)
                 _t = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', _keep, t)
-                _u = re.sub(r'/\*.*?\*/', '', _t, flags=re.S); _u = re.sub(r'(?m)(^|[\s,{\[\"0-9])//.*$', r'\1', _u); _u = re.sub(r'([:\[,])\s*\+?0*(\d+)(\.\d+)?\b', lambda m: m.group(1)+' '+m.group(2)+(m.group(3) or ''), _u); _u = re.sub(r'([:\[,])\s*\.(\d+)', r'\1 0.\2', _u); _u = re.sub(r'(\d)\.([,}\]])', r'\1.0\2', _u)
+                _u = re.sub(r'/\*.*?\*/', '', _t, flags=re.S); _u = re.sub(r'(?m)(^|[\s,{\[\"0-9])//.*$', r'\1', _u); _u = re.sub(r'([:\[,])\s*([+-]?)0*(\d+)(\.\d+)?([eE][+-]?\d+)?\b', lambda m: m.group(1)+' '+m.group(2)+m.group(3)+(m.group(4) or '')+(m.group(5) or ''), _u); _u = re.sub(r'([:\[,])\s*\.(\d+)', r'\1 0.\2', _u); _u = re.sub(r'(\d)\.([,}\]])', r'\1.0\2', _u)
                 _u = re.sub(r'([{,;]\s*)([A-Za-z_][\w]*)(\s*)[:=]', r'\1"\2"\3:', _u)
                 _u = re.sub(r',\s*([}\]])', r'\1', _u.replace(';', ','))
                 _u = re.sub(r':\s*([A-Za-z_][\w :/.\-@+#%&?=\']*?)(\s*[,}])', r': "\1"\2', _u)

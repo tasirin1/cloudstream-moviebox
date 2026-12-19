@@ -491,7 +491,7 @@ class MovieBoxProvider : MainAPI() {
                 if (esc) esc = false else if (ch == '\\') esc = true else if (ch == quote) inStr = false
             } else when (ch) {
                 '"' -> { inStr = true; quote = ch }
-                '\'' -> { var j = i - 2; while (j >= 0 && text[j] in " \t\n\r") j--; if (j >= 0 && text[j] in ":,[{=") { inStr = true; quote = ch } }
+                '\'' -> { var j = i - 2; while (j >= 0 && text[j] in " \t\n\r") j--; if (j >= 0 && text[j] in ":,[{=;") { inStr = true; quote = ch } }
                 '{', '[' -> if (++depth > 100) return false
                 '}', ']' -> depth--
             }
@@ -547,7 +547,7 @@ class MovieBoxProvider : MainAPI() {
                 }
             }
         }
-        return ordered to maxOf(ordered.size, maxField, if (resultsTotal > 0) resultsTotal else 0)
+        return ordered to maxOf(ordered.size, maxField, if (resultsTotal > 0 && fieldTotal == resultsTotal) resultsTotal else 0)
     }
 
     private fun JSONArray.objects(limit: Int = 10000): List<JSONObject> =
@@ -1202,7 +1202,7 @@ class MovieBoxProvider : MainAPI() {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
             val streams = ((play.optJSONArray("streams")?.objects() ?: emptyList()) +
                 (play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()))
-                .filter { isPlayableUrl(it.optString("url")) }.distinctBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }.take(2000).groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
+                .filter { isPlayableUrl(it.optString("url")) }.sortedByDescending { qualityOf(it.optString("resolutions")) }.distinctBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }.take(2000).groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
                 .values.map { group ->
                     val best = group.maxBy { st ->
                         qualityOf(st.optString("resolutions"))
@@ -1355,7 +1355,7 @@ class MovieBoxProvider : MainAPI() {
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             var webCount = 0
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()
-                ?.filter { isPlayableUrl(it.optString("url")) }?.distinctBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }?.take(2000)?.groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
+                ?.filter { isPlayableUrl(it.optString("url")) }?.sortedByDescending { qualityOf(it.optString("resolutions")) }?.distinctBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }?.take(2000)?.groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
                 ?.values?.map { g -> g.maxBy { st -> qualityOf(st.optString("resolutions")) } }
                 ?.forEach { stream ->
                 if (webCount >= 30) return@forEach
