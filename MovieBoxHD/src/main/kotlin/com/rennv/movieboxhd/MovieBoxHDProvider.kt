@@ -476,8 +476,12 @@ class MovieBoxHDProvider : MainAPI() {
         if (out.size < 5000) node.optJSONArray("results")?.objects()?.forEach { r ->
             addAll(r.optJSONArray("subjects"))
         }
-        // Raw on purpose: hasNext needs the true page size before dedup.
-        return out
+        // Dedup across merged fields so hasNext reflects unique items.
+        val seen = mutableSetOf<String>()
+        return out.filter { o ->
+            val k = cleanId(o.optString("subjectId")) ?: return@filter true
+            seen.add(k)
+        }
     }
 
     private fun JSONArray.objects(limit: Int = 10000): List<JSONObject> =
@@ -835,14 +839,16 @@ class MovieBoxHDProvider : MainAPI() {
     private fun parseDuration(rawValue: String): Int? {
         val value = rawValue.take(100)
         if (value.isBlank() || value.trim().startsWith("-")) return null
-        Regex("^(?:(\\d+(?:\\.\\d+)?)\\s*(?:h|hours?|hrs?))?\\s*(?:(\\d+(?:\\.\\d+)?)\\s*(?:m|minutes?|mins?))?\\s*(?:(\\d+)\\s*(?:s|seconds?|secs?)?)?$", RegexOption.IGNORE_CASE)
+        Regex("^(?:(\\d+(?:\\.\\d+)?)\\s*(?:h|hours?|hrs?))?\\s*(?:(\\d+(?:\\.\\d+)?)\\s*(?:m|minutes?|mins?))?\\s*(?:(\\d+(?:\\.\\d+)?)\\s*(s|seconds?|secs?)?)?$", RegexOption.IGNORE_CASE)
             .find(value.trim())?.let { m ->
                 val plainNumber = m.groupValues[1].isEmpty() && m.groupValues[2].isEmpty() &&
                     !value.contains("s", true)
                 if (!plainNumber && m.groupValues.drop(1).any { it.isNotEmpty() }) {
+                    val bareAfterHour = m.groupValues[1].isNotEmpty() &&
+                        m.groupValues[2].isEmpty() && m.groupValues[4].isEmpty()
                     val secs = (m.groupValues[1].toDoubleOrNull() ?: 0.0) * 3600 +
                         (m.groupValues[2].toDoubleOrNull() ?: 0.0) * 60 +
-                        (m.groupValues[3].toLongOrNull() ?: 0)
+                        (m.groupValues[3].toDoubleOrNull() ?: 0.0) * if (bareAfterHour) 60 else 1
                     if (secs <= 0) return null
                     return kotlin.math.ceil(secs / 60).toLong().takeIf { it in 1..100000 }?.toInt()
                 }
@@ -1028,7 +1034,7 @@ class MovieBoxHDProvider : MainAPI() {
         if (hostLow == "localhost" || hostLow.endsWith(".localhost") ||
             hostLow == "localhost.localdomain" || hostLow.endsWith(".localhost.localdomain") ||
             hostLow == "home.arpa" ||
-            listOf(".local", ".home.arpa", ".internal", ".onion", ".invalid", ".test", ".example")
+            listOf(".local", ".home.arpa", ".internal", ".onion", ".invalid", ".test", ".example", ".lan", ".home", ".corp", ".intranet", ".alt")
                 .any { hostLow.endsWith(it) }) return false
         val labels = host.split(".")
         if (labels.any { it.length > 63 }) return false
@@ -1115,18 +1121,18 @@ class MovieBoxHDProvider : MainAPI() {
                     seenSubs.size < 500 && captionScanned < 5000 &&
                     (sid to streamId) !in captionSeenAll &&
                     (sid to link!!) !in captionLinkSeen &&
-                    captionTried.add(sid to streamId)) {
+                    captionTried.add(sid to "$streamId|$link")) {
                     captionBudget--
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
                     (dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=${Uri.encode(sid)}&streamId=${Uri.encode(streamId)}")
-                        ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { val u = it.optString("url"); isPlayableUrl(u) && u !in seenSubs } }
+                        ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { val u = it.optString("url"); isPlayableUrl(u) && seenSubs.none { k -> k.startsWith("$u|") } } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}")
-                            ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { val u = it.optString("url"); isPlayableUrl(u) && u !in seenSubs } }
+                            ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { val u = it.optString("url"); isPlayableUrl(u) && seenSubs.none { k -> k.startsWith("$u|") } } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
                             ?.optJSONArray("extCaptions")?.objects(500)
                         ?: emptyList()).also { caps ->
-                            if (caps.any { val u = it.optString("url"); isPlayableUrl(u) && u !in seenSubs }) {
+                            if (caps.any { val u = it.optString("url"); isPlayableUrl(u) && seenSubs.none { k -> k.startsWith("$u|") } }) {
                                 captionLinkSeen.add(sid to link)
                                 captionSeenAll.add(sid to streamId)
                             }
@@ -1313,11 +1319,11 @@ class MovieBoxHDProvider : MainAPI() {
     ) {
         if (seenSubs.size >= 500) return
         val url = caption.optString("url").takeIf { isPlayableUrl(it) } ?: return
-        if (!seenSubs.add(url)) return
         val lang = caption.optString("language").trim().take(100)
             .ifBlank { caption.optString("lanName").trim().take(100) }
             .ifBlank { caption.optString("lan").trim().take(100) }
             .ifBlank { "Unknown" }
+        if (!seenSubs.add("$url|$lang")) return
         subtitleCallback(newSubtitleFile(lang, url))
     }
 
@@ -1337,7 +1343,7 @@ class MovieBoxHDProvider : MainAPI() {
         source = name,
         name = "$name ${if (quality in 1..4320) "${quality}p" else "auto"}$dub",
         url = url,
-        type = linkTypeOf(url),
+        type = linkTypeOf(url, infer = true),
     ) {
         // api6 CDN 429s with Referer; H5 series CDN requires movie-box.co Referer.
         this.quality = if (quality in 1..4320) quality else Qualities.Unknown.value

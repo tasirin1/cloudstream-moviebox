@@ -126,13 +126,23 @@ def opt_int(v, default=0):
         # Double.intValue() saturates instead of growing unbounded.
         return max(-2**31, min(int(v), 2**31 - 1))
     if isinstance(v, str):
-        if "_" in v or v != v.strip():
+        if "_" in v:
             return default
         try:
-            n = int(v, 10)
+            n = int(v.strip(), 10)
+            if -2**63 <= n < 2**63:
+                return ((n + 2**31) % 2**32) - 2**31
+        except ValueError:
+            pass
+        try:
+            f = float(v.strip())
         except ValueError:
             return default
-        return n if -2**31 <= n < 2**31 else default
+        if f != f:
+            return default
+        if f in (float("inf"), float("-inf")):
+            return 2**31 - 1 if f > 0 else -2**31
+        return max(-2**31, min(int(f), 2**31 - 1))
     return default
 
 def opt_bool(v):
@@ -277,7 +287,16 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 _API_OPENER = urllib.request.build_opener(_NoRedirect)
 
+_boot_at = [0.0]
 def request(path_q, method="GET", body=None, bootstrap=False):
+    if bootstrap:
+        _boot_at[0] = time.monotonic()
+    elif not bearer and time.monotonic() - _boot_at[0] > 300:
+        _boot_at[0] = time.monotonic()
+        try:
+            request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap=True)
+        except SystemExit:
+            pass
     errors = []
     for round_ in range(2):
         ban = False
@@ -393,9 +412,9 @@ def main():
         _india = __import__("re").compile(r"(?<![A-Za-z0-9_])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9_])")
         def _allowed(x):
             _raw = take16(java_str(x.get("title")), 2000)
-            if not _raw.strip():
+            if not ktrim(_raw):
                 _raw = take16(java_str(x.get("name")), 2000)
-            _t = take16(_raw.strip(), 500)
+            _t = take16(ktrim(_raw), 500)
             if not _t:
                 return False
             _hay = (_t + " " + take16(ktrim(take16(java_str(x.get("countryName")), 2000)), 200).lower().replace(".", "")
@@ -422,7 +441,7 @@ def main():
             # load() throws otherwise), dubs need subjectId+lanName.
             if opt_int(cand.get("subjectType"), 1) not in (2, 7):
                 continue
-            if not (java_str(cand.get("title")).strip() or java_str(cand.get("name")).strip()):
+            if not (ktrim(java_str(cand.get("title"))) or ktrim(java_str(cand.get("name")))):
                 continue
             if clean_id(cand.get("subjectId")) != clean_id(s.get("subjectId")):
                 continue
@@ -435,7 +454,7 @@ def main():
                         continue
                     if _k in _by:
                         _m = dict(_by[_k])
-                        if not java_str(_m.get("lanName")).strip() and java_str(d.get("lanName")).strip():
+                        if not ktrim(java_str(_m.get("lanName"))) and ktrim(java_str(d.get("lanName"))):
                             _m["lanName"] = d.get("lanName")
                         if opt_bool(d.get("original")):
                             _m["original"] = True
@@ -460,7 +479,7 @@ def main():
                 if len(cand_dubs) >= 7:
                     break
             if any(clean_id(x.get("subjectId")) in _seen_d
-                   and (java_str(x.get("lanName")).strip() or opt_bool(x.get("original")))
+                   and (ktrim(java_str(x.get("lanName"))) or opt_bool(x.get("original")))
                    for x in dicts(cand.get("dubs"))):
                 sid, det, dubs = clean_id(s.get("subjectId")), cand, cand_dubs
                 break
@@ -490,7 +509,7 @@ def main():
     def _valid_rows(rr):
         return [i for i in rr if 1 <= _decode(i)[0] <= 100
                 and 1 <= _decode(i)[1] <= 10000
-                and java_str(i.get("title")).strip()]
+                and ktrim(java_str(i.get("title")))]
     valid = _valid_rows(rows)
     _page = 1
     def _pager(r):
@@ -543,8 +562,8 @@ def main():
     def _s(v):
         return java_str(v)
     usable = [i for i in items if clean_id(i.get("id"))
-              and clean_id(i.get("id")) != clean_id(sid) and _s(i.get("name")).strip()
-              and not india.search((take16(_s(i.get("name")).strip(), 500) + " "
+              and clean_id(i.get("id")) != clean_id(sid) and ktrim(_s(i.get("name")))
+              and not india.search((take16(ktrim(_s(i.get("name"))), 500) + " "
                                     + take16(ktrim(take16(_s(i.get("countryName")), 2000)), 200).lower().replace(".", "")
                                     + " " + take16(ktrim(take16(_s(i.get("genre")), 2000)), 1000).lower()).lower())]
     check(usable, f"recommend movieItems has no usable id/name rows ({len(items)} items)")

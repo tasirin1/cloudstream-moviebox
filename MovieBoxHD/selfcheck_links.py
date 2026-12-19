@@ -263,7 +263,16 @@ def retry_after(value):
     except Exception:
         return 0
 
+_boot_at = [0.0]
 def request(path, body=None, bootstrap=False):
+    if bootstrap:
+        _boot_at[0] = time.monotonic()
+    elif not token[0] and time.monotonic() - _boot_at[0] > 300:
+        _boot_at[0] = time.monotonic()
+        try:
+            request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap=True)
+        except SystemExit:
+            pass
     errors = []
     for round_ in range(2):
         ban = False
@@ -360,7 +369,7 @@ def playable(url):
         low6 = ":".join((g.lstrip("0") or "0") if g and "." not in g else g for g in inside.lower().split(":"))
         if low6.startswith("64:ff9b:"):
             _parts = [g for g in low6.split(":") if g]
-            if len(_parts) >= 3 and "." not in low6:
+            if len(_parts) >= 2 and "." not in low6:
                 _hi = int(_parts[-2], 16); _o1, _o2 = _hi >> 8, _hi & 255
                 if _o1 in (0, 10, 127) or (_o1 == 172 and 16 <= _o2 <= 31) or \
                    (_o1 == 192 and _o2 == 168) or (_o1 == 169 and _o2 == 254) or \
@@ -389,7 +398,7 @@ def playable(url):
                 if _o1 in (0, 10, 127) or (_o1 == 172 and 16 <= _o2 <= 31) or \
                    (_o1 == 192 and _o2 == 168) or (_o1 == 169 and _o2 == 254) or \
                    (_o1 == 100 and 64 <= _o2 <= 127) or (_o1 == 198 and _o2 in (18, 19)) or \
-                   (_o1 == 192 and _o2 == 0) or _o1 >= 224:
+                   (_o1 == 192 and _o2 == 0) or (_o1 == 192 and _o2 == 2) or (_o1 == 198 and _o2 == 51) or (_o1 == 203 and _o2 == 113) or _o1 >= 224:
                     return False
             _hex = [g for g in low6.split(":") if g and "." not in g]
             if len(_hex) > 6 or any(len(g) > 4 for g in _hex):
@@ -466,7 +475,7 @@ def playable(url):
         if host.endswith("."):
             host = host[:-1]
         _hl = host.lower()
-        if _hl == "home.arpa" or _hl == "localhost" or _hl.endswith(".localhost") or _hl == "localhost.localdomain" or _hl.endswith(".localhost.localdomain") or _hl.endswith((".local", ".home.arpa", ".internal", ".onion", ".invalid", ".test", ".example")):
+        if _hl == "home.arpa" or _hl == "localhost" or _hl.endswith(".localhost") or _hl == "localhost.localdomain" or _hl.endswith(".localhost.localdomain") or _hl.endswith((".local", ".home.arpa", ".internal", ".onion", ".invalid", ".test", ".example", ".lan", ".home", ".corp", ".intranet", ".alt")):
             return False
         if ":" in authority and (not authority.split(":", 1)[1].isdecimal() or len(authority.split(":", 1)[1].lstrip("0")) > 5 or not 1 <= int(authority.split(":", 1)[1].lstrip("0") or "0") <= 65535):
             return False
@@ -523,7 +532,8 @@ def range_ok(url, headers=None, _depth=0):
                     if not variant:
                         return False
                     _vurl = urllib.parse.urljoin(url, variant)
-                    _vh = headers if urllib.parse.urlsplit(_vurl).hostname == urllib.parse.urlsplit(url).hostname else None
+                    _vp, _op = urllib.parse.urlsplit(_vurl), urllib.parse.urlsplit(url)
+                    _vh = headers if (_vp.scheme, _vp.hostname, _vp.port) == (_op.scheme, _op.hostname, _op.port) else None
                     return _depth < 2 and range_ok(_vurl, _vh, _depth + 1)
                 durs = [float(x) for x in re.findall(rb"#EXTINF:([0-9]+(?:\.[0-9]+)?)", body)]
                 if sum(durs) > 60:
