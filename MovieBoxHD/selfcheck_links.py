@@ -381,7 +381,10 @@ def playable(url):
             _head = [int(g, 16) for g in low6.split(":") if g and "." not in g]
             if _head and 0xfec0 <= _head[0] <= 0xfeff:
                 return False
-            if _head and not 0x2000 <= _head[0] <= 0x3fff:
+            _mapped = bool(_head) and (_head[0] == 0xffff or (len(_head) >= 2 and _head[0] == 0x64 and _head[1] == 0xff9b))
+            if low6.startswith("::") and not low6.startswith("::ffff:"):
+                return False
+            if not _mapped and _head and not 0x2000 <= _head[0] <= 0x3fff:
                 return False
             if len(_head) >= 3 and _head[0] == 0x64 and _head[1] == 0xff9b and _head[2] == 1:
                 return False
@@ -618,7 +621,7 @@ def web_play(sid, se, ep):
         if resp.status != 200:
             return {}
         _raw = read_capped(resp, 8_388_609)
-        root = json_loads_strict(_raw) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
+        root = json_loads_strict(_raw.decode("utf-8", "replace")) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
     return root if isinstance(root, dict) else {}
 
 
@@ -682,7 +685,7 @@ if __name__ == "__main__":
             real.append(d["downloadUrl"])
     real = list(dict.fromkeys(real))[:2500]
     check(real, "no real detector links")
-    check(any(range_ok(u) for u in real[:10]), "no real link streamable")
+    check(any(range_ok(u) for u in real), "no real link streamable")
     # Regression guard: mobile CDN 429s when a Referer header is attached.
     # Control request afterwards separates that from a general rate limit.
     try:
@@ -691,7 +694,7 @@ if __name__ == "__main__":
             _r.read(1024)
     except urllib.error.HTTPError as e:
         if e.code == 429:
-            check(any(range_ok(u) for u in real[:10]), "429 also without Referer: general rate limit, not Referer policy")
+            check(any(range_ok(u) for u in real), "429 also without Referer: general rate limit, not Referer policy")
         else:
             print(f"WARN: Referer probe status {e.code} (was 429); CDN policy may have changed")
     except Exception as e:
@@ -708,6 +711,8 @@ if __name__ == "__main__":
     _seen_st = set(); _uniq = []
     for st in streams:
         _ck = java_str(st.get("signCookie"))
+        if len(_ck) > 4096 or any(not (ord(c) == 9 or 32 <= ord(c) <= 126) for c in _ck):
+            _ck = ""
         _k = (java_str(st.get("url")), _ck if _ck.strip() else "")
         if _k in _seen_st:
             continue
@@ -745,6 +750,6 @@ if __name__ == "__main__":
     except Exception as e:
         raise SystemExit(f"FAIL: series H5 webPlay: {type(e).__name__}: {e}")
     check(web_streams, "series H5 returned no playable stream")
-    check(any(range_ok(st["url"], {"Referer": f"{WEB}/"}) for st in web_streams[:6]),
+    check(any(range_ok(st["url"], {"Referer": f"{WEB}/"}) for st in web_streams),
           "series stream not streamable with Referer")
     print(f"OK: {len(real)} movie links, series H5 streamable, {bumper_note}")

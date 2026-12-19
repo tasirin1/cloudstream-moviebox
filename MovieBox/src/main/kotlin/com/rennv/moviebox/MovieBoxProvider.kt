@@ -478,23 +478,24 @@ class MovieBoxProvider : MainAPI() {
         }
         // Dedup across merged fields, filling blanks from later copies.
         val byId = linkedMapOf<String, JSONObject>()
-        val noId = mutableListOf<JSONObject>()
+        val ordered = mutableListOf<JSONObject>()
         for (o in out) {
             val k = cleanId(o.optString("subjectId"))
-            if (k == null) { noId += o; continue }
+            if (k == null) { ordered += o; continue }
             val prev = byId[k]
-            if (prev == null) byId[k] = o else {
+            if (prev == null) { byId[k] = o; ordered += o } else {
                 val keys = o.keys()
                 while (keys.hasNext()) {
                     val key = keys.next()
                     if (!prev.has(key) || prev.isNull(key) ||
-                        (prev.optString(key).isBlank() && o.optString(key).isNotBlank())) {
+                        ((prev.optString(key).isBlank() || prev.optString(key) in listOf("{}", "[]")) &&
+                            o.optString(key).isNotBlank() && o.optString(key) !in listOf("{}", "[]"))) {
                         prev.put(key, o.opt(key))
                     }
                 }
             }
         }
-        return byId.values.toList() + noId
+        return ordered
     }
 
     private fun JSONArray.objects(limit: Int = 10000): List<JSONObject> =
@@ -536,7 +537,7 @@ class MovieBoxProvider : MainAPI() {
         val type = if (optInt("subjectType", 1) in listOf(2, 7)) TvType.TvSeries else TvType.Movie
         if (onlyType != null && type != onlyType) return null
         val cover = optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) }
-        val year = optString("releaseDate").take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
+        val year = optString("releaseDate").trim().take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
         return if (type == TvType.TvSeries) newTvSeriesSearchResponse(title, "$id|0|0", type) {
             posterUrl = cover
             this.year = year
@@ -620,7 +621,7 @@ class MovieBoxProvider : MainAPI() {
 
         // hasNext from the raw page size: a full page that filters down to
         // empty must not stop pagination.
-        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = raw.size >= 19)
+        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = raw.size >= 20)
     }
 
     override suspend fun search(query: String, page: Int): SearchResponseList {
@@ -630,7 +631,7 @@ class MovieBoxProvider : MainAPI() {
         val raw = subjectsOf(dataOf("/wefeed-mobile-bff/subject-api/search/v2", "POST", body))
         val list = raw.asSequence().mapNotNull { it.toSearchResponse(filterContent = true) }
             .distinctBy { it.url }.take(200).toList()
-        return list.toNewSearchResponseList(hasNext = raw.size >= 19)
+        return list.toNewSearchResponseList(hasNext = raw.size >= 20)
     }
 
     override suspend fun load(url: String): LoadResponse {
@@ -648,15 +649,15 @@ class MovieBoxProvider : MainAPI() {
         if (title.isBlank()) throw Exception("MovieBox: judul tidak ditemukan (id=$id)")
         val plot = data.optString("description").take(20000)
         val releaseDate = data.optString("releaseDate")
-        val year = releaseDate.take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
+        val year = releaseDate.trim().take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
         val tags = data.optString("genre").trim().take(1000).split(",").map { it.trim().take(50) }.filter { it.isNotEmpty() }.take(20)
         val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) }
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7)
-        val score = data.optString("imdbRatingValue").take(20).toDoubleOrNull()
+        val score = data.optString("imdbRatingValue").trim().take(20).toDoubleOrNull()
             ?.takeIf { it in 0.0..10.0 }?.let { Score.from10(it.toString()) }
         val actors = data.optJSONArray("staffList")?.objects()
             ?.filter { it.optInt("staffType") == 1 }
-            ?.distinctBy { listOf(it.optString("name").trim(), it.optString("character"), it.optString("avatarUrl")) }
+            ?.distinctBy { listOf(it.optString("name").trim().take(200), it.optString("character").take(200), it.optString("avatarUrl").takeIf { u -> validHttpUrl(u) } ?: "") }
             ?.mapNotNull { staff ->
                 staff.optString("name").trim().take(200).takeIf { it.isNotBlank() }?.let { n ->
                     ActorData(Actor(n, staff.optString("avatarUrl").takeIf { validHttpUrl(it) }), roleString = staff.optString("character").take(200))
@@ -851,7 +852,7 @@ class MovieBoxProvider : MainAPI() {
     }
 
     private fun parseDuration(rawValue: String): Int? {
-        val value = rawValue.take(100)
+        val value = rawValue.trim().take(100)
         if (value.isBlank() || value.trim().startsWith("-")) return null
         Regex("^(?:(\\d+(?:\\.\\d+)?)\\s*(?:h|hours?|hrs?))?\\s*(?:(\\d+(?:\\.\\d+)?)\\s*(?:m|minutes?|mins?))?\\s*(?:(\\d+(?:\\.\\d+)?)\\s*(s|seconds?|secs?)?)?$", RegexOption.IGNORE_CASE)
             .find(value.trim())?.let { m ->
@@ -954,7 +955,10 @@ class MovieBoxProvider : MainAPI() {
                 val headGroups = low6.split(":").filter { it.isNotEmpty() && !it.contains(".") }
                     .mapNotNull { it.toIntOrNull(16) }
                 if (headGroups.firstOrNull() in 0xfec0..0xfeff) return false
-                if (headGroups.isNotEmpty() && headGroups[0] !in 0x2000..0x3fff) return false
+                val mappedOrNat64 = headGroups.firstOrNull() == 0xffff ||
+                    (headGroups.size >= 2 && headGroups[0] == 0x64 && headGroups[1] == 0xff9b)
+                if (low6.startsWith("::") && !low6.startsWith("::ffff:")) return false
+                if (!mappedOrNat64 && headGroups.isNotEmpty() && headGroups[0] !in 0x2000..0x3fff) return false
                 if (headGroups.size >= 3 && headGroups[0] == 0x64 && headGroups[1] == 0xff9b && headGroups[2] == 1) return false
                 if (headGroups.size >= 2 && headGroups[0] == 0x2001 &&
                     (headGroups[1] == 0xdb8 || headGroups[1] < 0x200)) return false
@@ -1115,7 +1119,7 @@ class MovieBoxProvider : MainAPI() {
                 (play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()))
                 .groupBy { listOf(it.optString("id"), it.optString("url"), it.optString("signCookie")) }
                 .values.map { group -> group.maxBy { st ->
-                    st.optString("resolutions").take(200).split(",")
+                    st.optString("resolutions").trim().take(200).split(",")
                         .mapNotNull { it.trim().toIntOrNull()?.takeIf { q -> q in 1..4320 } }.maxOrNull() ?: 0
                 } }
             var streamCount = 0
@@ -1124,7 +1128,7 @@ class MovieBoxProvider : MainAPI() {
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) }
                 var sentFresh = false
                 if (link != null) {
-                    val quality = stream.optString("resolutions").take(200)
+                    val quality = stream.optString("resolutions").trim().take(200)
                         .split(",").mapNotNull { it.trim().toIntOrNull()?.takeIf { q -> q in 1..4320 } }.maxOrNull() ?: 0
                     val cookie = stream.optString("signCookie").takeIf { it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } } ?: ""
                     val fresh = streamCount < 30 && (if (cookie.isNotBlank()) seenSignedLinks.add(link to cookie)
@@ -1185,7 +1189,7 @@ class MovieBoxProvider : MainAPI() {
             return false
         }
         fun usableDetailPath(o: JSONObject?): Boolean {
-            val seg = o?.optString("detailUrl").orEmpty().take(2000)
+            val seg = o?.optString("detailUrl")
                 .substringBefore("?").substringBefore("#").trimEnd('/').substringAfterLast("/")
             return seg.isNotBlank() && seg.length <= 500
         }
@@ -1238,7 +1242,7 @@ class MovieBoxProvider : MainAPI() {
                 }
             }
         }
-        val detailPath = detail?.optString("detailUrl").orEmpty().take(2000)
+        val detailPath = detail?.optString("detailUrl")
             .substringBefore("?").substringBefore("#").trimEnd('/').substringAfterLast("/")
             .takeIf { it.length <= 500 } ?: ""
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
@@ -1248,7 +1252,7 @@ class MovieBoxProvider : MainAPI() {
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
                 // One file, one label: the highest listed resolution. Sending
                 // the same URL once per resolution only fakes quality choices.
-                val quality = stream.optString("resolutions").take(200).split(",")
+                val quality = stream.optString("resolutions").trim().take(200).split(",")
                     .mapNotNull { it.trim().toIntOrNull()?.takeIf { q -> q in 1..4320 } }
                     .maxOrNull() ?: 0
                 // series H5 CDN needs movie-box.co Referer; api6 mobile CDN rejects it

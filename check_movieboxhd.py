@@ -403,7 +403,7 @@ def subjects_of(node):
         else:
             for key, val in o.items():
                 if key not in by_id[k] or by_id[k][key] is None or \
-                        (not java_str(by_id[k][key]).strip() and java_str(val).strip()):
+                        (not ktrim(java_str(by_id[k][key])) and ktrim(java_str(val))):
                     by_id[k][key] = val
     return order
 
@@ -430,14 +430,14 @@ def main():
             continue
         _india = __import__("re").compile(r"(?<![A-Za-z0-9_])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9_])")
         def _allowed(x):
-            _raw = take16(java_str(x.get("title")), 2000)
+            _raw = take16(ktrim(java_str(x.get("title"))), 2000)
             if not ktrim(_raw):
-                _raw = take16(java_str(x.get("name")), 2000)
+                _raw = take16(ktrim(java_str(x.get("name"))), 2000)
             _t = take16(ktrim(_raw), 500)
             if not _t:
                 return False
-            _hay = (_t + " " + take16(ktrim(take16(java_str(x.get("countryName")), 2000)), 200).lower().replace(".", "")
-                    + " " + take16(ktrim(take16(java_str(x.get("genre")), 2000)), 1000).lower()).lower()
+            _hay = (_t + " " + take16(take16(ktrim(java_str(x.get("countryName"))), 2000), 200).lower().replace(".", "")
+                    + " " + take16(take16(ktrim(java_str(x.get("genre"))), 2000), 1000).lower()).lower()
             return not _india.search(_hay)
         _seen_c = set(); _cands = []
         for s in subjects_of(d):
@@ -571,7 +571,7 @@ def main():
             if resp.status != 200:
                 raise SystemExit(f"FAIL: recommend HTTP {resp.status}")
             _raw = read_capped(resp, 8_388_609)
-            root = json_loads_strict(_raw) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
+            root = json_loads_strict(_raw.decode("utf-8", "replace")) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
         _data = root.get("data") if isinstance(root, dict) else None
         items = dicts(_data.get("movieItems")) if isinstance(_data, dict) else []
     except Exception as e:
