@@ -111,6 +111,7 @@ class MovieBoxHDProvider : MainAPI() {
         private val tokenMutex = Mutex()
         @Volatile private var bootstrapTriedGen = -1
         @Volatile private var identityGen = 0
+        @Volatile private var bearerGen = -1
 
         /** Rotate only if nobody else already did for this generation. */
         private fun rotateIdentityIf(gen: Int) {
@@ -119,6 +120,7 @@ class MovieBoxHDProvider : MainAPI() {
                 identityGen++
                 clientInfo = newClientInfo()
                 bearer = null
+                bearerGen = -1
             }
         }
     }
@@ -219,11 +221,14 @@ class MovieBoxHDProvider : MainAPI() {
         // ponytail: one identity rotation per call; if the fresh id is banned too, surface the error.
         for (round in 0..1) {
             var banHit = false
-            val authToken = if (!bootstrap) currentToken() else null
-            // Snapshot identity for the whole round: headers and any
-            // absorbed token stay paired even if another call rotates.
-            val gen = identityGen
-            val info = clientInfo
+            if (!bootstrap) currentToken()
+            // Atomic snapshot: gen/info/token are read under the same
+            // lock rotation writes under, and the token is only used
+            // when it was earned by this exact identity generation.
+            val (gen, info, authToken) = synchronized(identityLock) {
+                Triple(identityGen, clientInfo,
+                    if (!bootstrap && bearerGen == identityGen) bearer else null)
+            }
             for (host in HOSTS) {
                 val url = host + pathWithQuery
                 val ts = System.currentTimeMillis()
@@ -266,7 +271,12 @@ class MovieBoxHDProvider : MainAPI() {
                     lastError = "HTTP 200 with non-JSON body from $host"
                     continue
                 }
-                lastError = "HTTP ${response.code}: ${(response.body?.string() ?: "").take(200)}"
+                val errBody = try {
+                    (response.body?.string() ?: "").take(200)
+                } catch (_: Exception) {
+                    ""
+                }
+                lastError = "HTTP ${response.code}: $errBody"
                 // 406 = device soft-ban, 401/441 = token rejected: rotate and retry once.
                 if (response.code in listOf(401, 406, 441)) { banHit = true; break }
                 // Any other failure may be host-specific (regional 404,
@@ -298,7 +308,10 @@ class MovieBoxHDProvider : MainAPI() {
         try {
             JSONObject(xUser).optString("token").takeIf { it.isNotBlank() }?.let { token ->
                 synchronized(identityLock) {
-                    if (identityGen == gen) bearer = token
+                    if (identityGen == gen) {
+                        bearer = token
+                        bearerGen = gen
+                    }
                 }
             }
         } catch (_: Exception) {
@@ -306,17 +319,25 @@ class MovieBoxHDProvider : MainAPI() {
     }
 
     private suspend fun currentToken(): String? {
-        bearer?.let { return it }
+        synchronized(identityLock) {
+            if (bearerGen == identityGen) bearer?.let { return it }
+        }
         // One bootstrap at a time: parallel main-page rows share the result
         // instead of stampeding the BFF and tripping the soft-ban.
         return tokenMutex.withLock {
-            bearer?.let { return@withLock it }
-            // A bootstrap that returns no token must not be retried by
-            // every parallel caller in turn (soft-ban stampede).
+            synchronized(identityLock) {
+                if (bearerGen == identityGen) bearer?.let { return@withLock it }
+            }
+            // A bootstrap that succeeds without a token must not be
+            // retried by every parallel caller in turn (stampede); a
+            // failed/cancelled one must be retryable later.
             if (bootstrapTriedGen == identityGen) return@withLock null
-            bootstrapTriedGen = identityGen
+            val gen = identityGen
             request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap = true)
-            bearer
+            bootstrapTriedGen = gen
+            synchronized(identityLock) {
+                if (bearerGen == identityGen) bearer else null
+            }
         }
     }
 
