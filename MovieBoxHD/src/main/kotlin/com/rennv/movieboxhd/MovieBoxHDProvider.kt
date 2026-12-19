@@ -436,7 +436,7 @@ class MovieBoxHDProvider : MainAPI() {
             r.optJSONArray("subjects")?.let { arr -> out += arr.objects() }
         }
         // Raw on purpose: hasNext needs the true page size before dedup.
-        return out
+        return out.take(200)
     }
 
     private fun JSONArray.objects(): List<JSONObject> =
@@ -492,7 +492,7 @@ class MovieBoxHDProvider : MainAPI() {
             headers = mapOf("User-Agent" to "Mozilla/5.0"),
         ).body.stringCapped()
         val seenRec = mutableSetOf<String>()
-        JSONObject(text).optJSONObject("data")?.optJSONArray("movieItems")?.objects()?.mapNotNull { item ->
+        JSONObject(text).optJSONObject("data")?.optJSONArray("movieItems")?.objects()?.take(50)?.mapNotNull { item ->
             val rid = item.optString("id").takeIf { it.isNotBlank() && it != id && it !in seenRec } ?: return@mapNotNull null
             val rname = item.optString("name").trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
             // Recommendations obey the same content filter as home/search.
@@ -586,7 +586,7 @@ class MovieBoxHDProvider : MainAPI() {
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7)
         val score = data.optString("imdbRatingValue").toDoubleOrNull()
             ?.takeIf { it in 0.0..10.0 }?.let { Score.from10(it.toString()) }
-        val actors = data.optJSONArray("staffList")?.objects()
+        val actors = data.optJSONArray("staffList")?.objects()?.take(100)
             ?.filter { it.optInt("staffType") == 1 }
             ?.mapNotNull { staff ->
                 staff.optString("name").takeIf { it.isNotBlank() }?.let { n ->
@@ -790,6 +790,7 @@ class MovieBoxHDProvider : MainAPI() {
         val dubLabels = mutableMapOf<String, String>()
         fun dubTag(sid: String) = dubLabels[sid]?.let { " ($it)" } ?: ""
 
+        var captionBudget = 60
         suspend fun collectFromPlayInfo(sid: String, se: Int, ep: Int) {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
             val streams = play.optJSONArray("streams")?.objects()
@@ -810,7 +811,8 @@ class MovieBoxHDProvider : MainAPI() {
                     }
                 }
                 val streamId = stream.optString("id")
-                if (streamId.isNotBlank() && captionSeen.add(streamId)) {
+                if (streamId.isNotBlank() && captionBudget > 0 && captionSeen.add(streamId)) {
+                    captionBudget--
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
                     (dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=${Uri.encode(sid)}&streamId=${Uri.encode(streamId)}")
@@ -881,7 +883,7 @@ class MovieBoxHDProvider : MainAPI() {
 
         detail?.optJSONArray("resourceDetectors")?.objects()?.take(50)?.forEach { detector ->
             detector.optJSONArray("resolutionList")?.objects()?.take(50)?.forEach { res ->
-                val resEpisode = res.optInt("episode", 0)
+                val resEpisode = res.optInt("episode", res.optInt("ep", 0))
                 val resSeason = res.optInt("se", 0)
                 // Episode may be plain (5), season*100+ep (205) or
                 // season*10000+ep (20005); 0 means unknown.
@@ -891,7 +893,7 @@ class MovieBoxHDProvider : MainAPI() {
                 val link = res.optString("resourceLink").takeIf { isPlayableUrl(it) }
                     ?: res.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
                 if (seenLinks.add(link)) {
-                    callback(newVideoLink(link, res.optInt("resolution", detector.optInt("resolution", 0)), dub = dubTag(id)))
+                    callback(newVideoLink(link, res.optInt("resolution", 0).takeIf { it > 0 } ?: detector.optInt("resolution", 0), dub = dubTag(id)))
                     found = true
                 }
             }
@@ -913,7 +915,7 @@ class MovieBoxHDProvider : MainAPI() {
             // Never fall back to the whole list: that plays the wrong episode.
             val chosen = if (episode == 0) list
                 else list.filter {
-                    val e = it.optInt("episode", 0)
+                    val e = it.optInt("episode", it.optInt("ep", 0))
                     val itemSe = it.optInt("se", 0)
                     (e == 0 || e in wanted) && (itemSe == 0 || itemSe == season)
                 }

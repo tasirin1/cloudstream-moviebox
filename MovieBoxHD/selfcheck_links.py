@@ -223,7 +223,7 @@ def range_ok(url, headers=None, _depth=0):
                     return True
                 more = r.read(65536)
                 durs += [float(x) for x in re.findall(rb"#EXTINF:([0-9]+(?:\.[0-9]+)?)", more)]
-                return sum(durs) > 60 or (not durs and b"#EXT-X-ENDLIST" not in body + more)
+                return sum(durs) > 60
             if "dash+xml" in ctype or url.split("?")[0].lower().endswith(".mpd"):
                 if b"<MPD" not in body:
                     return False
@@ -255,7 +255,7 @@ def range_ok(url, headers=None, _depth=0):
 
 def web_play(sid, se, ep):
     root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}")
-    detail = (root.get("data") or root.get("subject")) if isinstance(root, dict) else None
+    detail = next((root[k] for k in ("data","subject") if isinstance(root.get(k), dict)), None) if isinstance(root, dict) else None
     detail = detail if isinstance(detail, dict) else {}
     # Same extraction as the provider: strip trailing slash, last segment,
     # drop any query suffix.
@@ -291,11 +291,11 @@ if __name__ == "__main__":
     if not token[0]:
         print("WARN: no guest token from bootstrap; provider continues tokenless")
     _root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}")
-    detail = (_root.get("data") or _root.get("subject")) if isinstance(_root, dict) else None
+    detail = next((_root[k] for k in ("data","subject") if isinstance(_root.get(k), dict)), None) if isinstance(_root, dict) else None
     detail = detail if isinstance(detail, dict) else {}
     if not detail or not detail.get("detailUrl") or not dicts(detail.get("resourceDetectors")):
         _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}&detail=1")
-        _alt = (_alt_root.get("data") or _alt_root.get("subject")) if isinstance(_alt_root, dict) else None
+        _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict)), None) if isinstance(_alt_root, dict) else None
         if isinstance(_alt, dict):
             for _k in ("detailUrl", "resourceDetectors", "dubs"):
                 if not detail.get(_k) and _alt.get(_k):
@@ -332,7 +332,7 @@ if __name__ == "__main__":
         # Provider only gets healthier if Referer stops being rejected.
         print("WARN: Referer no longer rejected; provider header policy can be revisited")
     _play_root = request(f"/wefeed-mobile-bff/subject-api/play-info?subjectId={SID}&se=0&ep=0")
-    play = (_play_root.get("data") or _play_root.get("subject")) if isinstance(_play_root, dict) else None
+    play = next((_play_root[k] for k in ("data","subject") if isinstance(_play_root.get(k), dict)), None) if isinstance(_play_root, dict) else None
     play = play if isinstance(play, dict) else {}
     streams = dicts(play.get("streams"))
     if not any(playable(st.get("url")) for st in streams):
