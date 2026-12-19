@@ -12,6 +12,9 @@ buildscript {
     repositories {
         google()
         mavenCentral()
+        // kotlin-gradle-plugin lives on the plugin portal; the Gradle
+        // cache used to mask its absence here.
+        gradlePluginPortal()
         maven {
             url = uri("https://jitpack.io")
             // JitPack only for the GitHub-built deps below; nothing else
