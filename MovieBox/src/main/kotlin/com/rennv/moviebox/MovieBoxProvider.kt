@@ -327,7 +327,7 @@ class MovieBoxProvider : MainAPI() {
             }
             break
         }
-        throw Exception("MovieBoxHD permintaan gagal: $lastError")
+        throw Exception("MovieBox permintaan gagal: $lastError")
     }
 
     private fun absorbToken(xUser: String, gen: Int) {
@@ -575,7 +575,7 @@ class MovieBoxProvider : MainAPI() {
         val title = (if (trimmedTitle.endsWith("]") && trimmedTitle.contains(" ["))
             trimmedTitle.substringBeforeLast(" [") else trimmedTitle).trim()
             .ifBlank { trimmedTitle }
-        if (title.isBlank()) throw Exception("MovieBoxHD: judul tidak ditemukan (id=$id)")
+        if (title.isBlank()) throw Exception("MovieBox: judul tidak ditemukan (id=$id)")
         val plot = data.optString("description")
         val releaseDate = data.optString("releaseDate")
         val year = releaseDate.take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
