@@ -458,7 +458,9 @@ class MovieBoxHDProvider : MainAPI() {
                 .put("genre", item.optString("genre"))
             if (!probe.allowedContent()) return@mapNotNull null
             val st = item.optString("subjectType")
-            val type = if (st.contains("serie", ignoreCase = true) || st.contains("tv", ignoreCase = true)) TvType.TvSeries else TvType.Movie
+            val type = if (item.optInt("subjectType", 1) in listOf(2, 7) ||
+                st.contains("serie", ignoreCase = true) || st.contains("tv", ignoreCase = true))
+                TvType.TvSeries else TvType.Movie
             val poster = item.optString("cover").takeIf { it.startsWith("http://") || it.startsWith("https://") }
             val ryear = Regex("\\b(19|20)\\d{2}\\b").find(item.optString("tag"))?.value?.toIntOrNull()
                 ?.takeIf { it in 1900..2100 }
@@ -507,7 +509,7 @@ class MovieBoxHDProvider : MainAPI() {
 
         // hasNext from the raw page size: a full page that filters down to
         // empty must not stop pagination.
-        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = raw.size >= 20)
+        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = raw.distinctBy { it.optString("subjectId").ifBlank { it.optString("title") } }.size >= 20)
     }
 
     override suspend fun search(query: String, page: Int): SearchResponseList {
@@ -517,7 +519,7 @@ class MovieBoxHDProvider : MainAPI() {
         val raw = subjectsOf(dataOf("/wefeed-mobile-bff/subject-api/search/v2", "POST", body))
         val list = raw.mapNotNull { it.toSearchResponse(filterContent = true) }
             .distinctBy { it.url }
-        return list.toNewSearchResponseList(hasNext = raw.size >= 20)
+        return list.toNewSearchResponseList(hasNext = raw.distinctBy { it.optString("subjectId").ifBlank { it.optString("title") } }.size >= 20)
     }
 
     override suspend fun load(url: String): LoadResponse {
@@ -570,7 +572,10 @@ class MovieBoxHDProvider : MainAPI() {
         data.optJSONArray("dubs")?.objects()?.forEach { dub ->
             val dsid = dub.optString("subjectId").takeIf { it.isNotBlank() } ?: return@forEach
             if (dsid !in subjectIds && subjectIds.size < 8) subjectIds += dsid
-            if (!dub.optBoolean("original")) {
+            if (dub.optBoolean("original")) {
+                if (dsid != id) dubNames[dsid] =
+                    dub.optString("lanName").takeIf { it.isNotBlank() } ?: "Original"
+            } else {
                 dub.optString("lanName").takeIf { it.isNotBlank() }?.let { dubNames[dsid] = it }
             }
         }
@@ -585,7 +590,8 @@ class MovieBoxHDProvider : MainAPI() {
                 val se = item.optInt("se", 0)
                 val ep = item.optInt("ep", 0)
                 val t = item.optString("title").takeIf { it.isNotBlank() } ?: return@forEach
-                if (se > 0 && ep > 0 && "$se|$ep" !in epTitles) epTitles["$se|$ep"] = t
+                if (se in 1..100 && ep in 1..10000 && epTitles.size < 10000 &&
+                    "$se|$ep" !in epTitles) epTitles["$se|$ep"] = t
             }
             if (res.optJSONObject("pager")?.optBoolean("hasMore") != true) break
             page++
@@ -623,22 +629,27 @@ class MovieBoxHDProvider : MainAPI() {
         if (episodes.isEmpty()) {
             val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(id)}&se=1&ep=1")
             val list = res?.optJSONArray("list")?.objects() ?: emptyList()
-            for (item in list) {
+            for (item in list.take(10000)) {
                 val rawEp = item.optInt("episode", item.optInt("ep", 0))
                 if (rawEp <= 0) continue
                 val itemSe = item.optInt("se", 0)
-                // Encoded forms: se*10000+ep / se*100+ep. A plain
-                // multiple of 100 (episode 100) must not decode to ep 0,
-                // which loadLinks would treat as a movie.
+                // Encoded forms: se*10000+ep / se*100+ep, only when the
+                // decoded remainder is a real episode. Plain multiples
+                // of 100 (episode 100, also with se present) stay plain:
+                // ep 0 would make loadLinks treat it as a movie.
                 val se: Int
                 val ep: Int
                 when {
-                    itemSe > 0 -> { se = itemSe; ep = if (rawEp >= 100 && rawEp / 100 == itemSe) rawEp % 100 else rawEp }
+                    itemSe > 0 && rawEp >= 10000 && rawEp / 10000 == itemSe && rawEp % 10000 != 0 ->
+                        { se = itemSe; ep = rawEp % 10000 }
+                    itemSe > 0 && rawEp >= 100 && rawEp / 100 == itemSe && rawEp % 100 != 0 ->
+                        { se = itemSe; ep = rawEp % 100 }
+                    itemSe > 0 -> { se = itemSe; ep = rawEp }
                     rawEp >= 10000 && rawEp % 10000 != 0 -> { se = rawEp / 10000; ep = rawEp % 10000 }
                     rawEp >= 100 && rawEp % 100 != 0 -> { se = rawEp / 100; ep = rawEp % 100 }
                     else -> { se = 1; ep = rawEp }
                 }
-                if (ep <= 0) continue
+                if (se !in 1..100 || ep !in 1..10000) continue
                 val key = "$id|$se|$ep"
                 if (!seen.add(key)) continue
                 episodes += newEpisode(key, { this.season = se; this.episode = ep; this.name = epName(id, se, ep) }, false)
@@ -668,12 +679,13 @@ class MovieBoxHDProvider : MainAPI() {
             val total = if (m.groupValues[3].isNotEmpty()) a.toLong() * 60 + b else a.toLong()
             return total.takeIf { it in 0..100000 }?.toInt()
         }
-        Regex("(\\d+)\\s*h", RegexOption.IGNORE_CASE).find(value)?.let { hours ->
-            val h = hours.groupValues[1].toLongOrNull() ?: return null
+        Regex("(\\d+(?:\\.\\d+)?)\\s*h", RegexOption.IGNORE_CASE).find(value)?.let { hours ->
+            val h = hours.groupValues[1].toDoubleOrNull() ?: return null
             val minutes = Regex("(\\d+)\\s*m", RegexOption.IGNORE_CASE).find(value)?.groupValues?.get(1)?.toLongOrNull() ?: 0
-            return (h * 60 + minutes).takeIf { it in 0..100000 }?.toInt()
+            return (h * 60 + minutes).toLong().takeIf { it in 0..100000 }?.toInt()
         }
-        return Regex("(\\d+)").find(value)?.groupValues?.get(1)?.toIntOrNull()
+        return Regex("(\\d+)").find(value)?.groupValues?.get(1)?.toLongOrNull()
+            ?.takeIf { it in 0..100000 }?.toInt()
     }
 
     private fun isPlayableUrl(url: String): Boolean {
