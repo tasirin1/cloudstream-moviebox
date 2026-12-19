@@ -476,12 +476,25 @@ class MovieBoxHDProvider : MainAPI() {
         if (out.size < 5000) node.optJSONArray("results")?.objects()?.forEach { r ->
             addAll(r.optJSONArray("subjects"))
         }
-        // Dedup across merged fields so hasNext reflects unique items.
-        val seen = mutableSetOf<String>()
-        return out.filter { o ->
-            val k = cleanId(o.optString("subjectId")) ?: return@filter true
-            seen.add(k)
+        // Dedup across merged fields, filling blanks from later copies.
+        val byId = linkedMapOf<String, JSONObject>()
+        val noId = mutableListOf<JSONObject>()
+        for (o in out) {
+            val k = cleanId(o.optString("subjectId"))
+            if (k == null) { noId += o; continue }
+            val prev = byId[k]
+            if (prev == null) byId[k] = o else {
+                val keys = o.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    if (!prev.has(key) || prev.isNull(key) ||
+                        (prev.optString(key).isBlank() && o.optString(key).isNotBlank())) {
+                        prev.put(key, o.opt(key))
+                    }
+                }
+            }
         }
+        return byId.values.toList() + noId
     }
 
     private fun JSONArray.objects(limit: Int = 10000): List<JSONObject> =
@@ -500,10 +513,10 @@ class MovieBoxHDProvider : MainAPI() {
     )
 
     private fun JSONObject.allowedContent(strictWestern: Boolean = false): Boolean {
-        val title = optString("title").take(2000).ifBlank { optString("name").take(2000) }.trim().take(500)
+        val title = optString("title").trim().take(2000).ifBlank { optString("name").trim().take(2000) }.trim().take(500)
         if (title.isBlank()) return false
-        val country = optString("countryName").take(2000).trim().take(200).lowercase(Locale.ROOT).replace(".", "")
-        val genre = optString("genre").take(2000).trim().take(1000).lowercase(Locale.ROOT)
+        val country = optString("countryName").trim().take(2000).take(200).lowercase(Locale.ROOT).replace(".", "")
+        val genre = optString("genre").trim().take(2000).take(1000).lowercase(Locale.ROOT)
         val hay = "$title $country $genre".lowercase(Locale.ROOT)
         // Whole words only: "indiana jones" must not match "india".
         if (indiaRegex.containsMatchIn(hay)) return false
@@ -607,7 +620,7 @@ class MovieBoxHDProvider : MainAPI() {
 
         // hasNext from the raw page size: a full page that filters down to
         // empty must not stop pagination.
-        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = raw.size >= 20)
+        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = raw.size >= 19)
     }
 
     override suspend fun search(query: String, page: Int): SearchResponseList {
@@ -617,7 +630,7 @@ class MovieBoxHDProvider : MainAPI() {
         val raw = subjectsOf(dataOf("/wefeed-mobile-bff/subject-api/search/v2", "POST", body))
         val list = raw.asSequence().mapNotNull { it.toSearchResponse(filterContent = true) }
             .distinctBy { it.url }.take(200).toList()
-        return list.toNewSearchResponseList(hasNext = raw.size >= 20)
+        return list.toNewSearchResponseList(hasNext = raw.size >= 19)
     }
 
     override suspend fun load(url: String): LoadResponse {
@@ -626,7 +639,7 @@ class MovieBoxHDProvider : MainAPI() {
             Regex("""\d{10,}""").find(raw)?.value ?: raw else raw
         val root = request("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
         val data = root.optJSONObject("data") ?: root.optJSONObject("subject") ?: JSONObject()
-        val titleRaw = data.optString("title").ifBlank { data.optString("name") }.take(1000)
+        val titleRaw = data.optString("title").trim().ifBlank { data.optString("name").trim() }.take(1000)
         // Strip a trailing " [tag]" only; "[REC]" is a real title.
         val trimmedTitle = titleRaw.trim()
         val title = (if (trimmedTitle.endsWith("]") && trimmedTitle.contains(" ["))
@@ -636,18 +649,19 @@ class MovieBoxHDProvider : MainAPI() {
         val plot = data.optString("description").take(20000)
         val releaseDate = data.optString("releaseDate")
         val year = releaseDate.take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
-        val tags = data.optString("genre").take(1000).split(",").map { it.trim().take(50) }.filter { it.isNotEmpty() }.take(20)
+        val tags = data.optString("genre").trim().take(1000).split(",").map { it.trim().take(50) }.filter { it.isNotEmpty() }.take(20)
         val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) }
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7)
         val score = data.optString("imdbRatingValue").take(20).toDoubleOrNull()
             ?.takeIf { it in 0.0..10.0 }?.let { Score.from10(it.toString()) }
         val actors = data.optJSONArray("staffList")?.objects()
             ?.filter { it.optInt("staffType") == 1 }
+            ?.distinctBy { listOf(it.optString("name").trim(), it.optString("character"), it.optString("avatarUrl")) }
             ?.mapNotNull { staff ->
                 staff.optString("name").trim().take(200).takeIf { it.isNotBlank() }?.let { n ->
                     ActorData(Actor(n, staff.optString("avatarUrl").takeIf { validHttpUrl(it) }), roleString = staff.optString("character").take(200))
                 }
-            }?.distinctBy { it.actor.name }?.take(100) ?: emptyList()
+            }?.take(100) ?: emptyList()
         val recommendations = fetchRecommendations(id)
 
         if (!isSeries) {
@@ -940,6 +954,8 @@ class MovieBoxHDProvider : MainAPI() {
                 val headGroups = low6.split(":").filter { it.isNotEmpty() && !it.contains(".") }
                     .mapNotNull { it.toIntOrNull(16) }
                 if (headGroups.firstOrNull() in 0xfec0..0xfeff) return false
+                if (headGroups.isNotEmpty() && headGroups[0] !in 0x2000..0x3fff) return false
+                if (headGroups.size >= 3 && headGroups[0] == 0x64 && headGroups[1] == 0xff9b && headGroups[2] == 1) return false
                 if (headGroups.size >= 2 && headGroups[0] == 0x2001 &&
                     (headGroups[1] == 0xdb8 || headGroups[1] < 0x200)) return false
                 if (headGroups.firstOrNull() == 0x100) return false
@@ -984,6 +1000,9 @@ class MovieBoxHDProvider : MainAPI() {
                 } else vals.filterNotNull()
                 if (expanded.size == 8) {
                     if (expanded[0] in 0xfec0..0xfeff) return false
+                    if (expanded[0] !in 0x2000..0x3fff) return false
+                    if (expanded[0] == 0x3fff && expanded[1] < 0x1000) return false
+                    if (expanded[0] == 0x64 && expanded[1] == 0xff9b && expanded[2] == 1) return false
                     if (expanded[0] == 0x2001 && (expanded[1] == 0xdb8 || expanded[1] < 0x200)) return false
                     if (expanded[0] == 0x100 && expanded[1] == 0 && expanded[2] == 0 && expanded[3] == 0) return false
                     if (expanded[0] == 0x2001 && expanded[1] == 0) return false
@@ -1080,7 +1099,7 @@ class MovieBoxHDProvider : MainAPI() {
         // seen plain must not block the signed copy that actually plays.
         val seenSignedLinks = mutableSetOf<Pair<String, String>>()
         val seenSignedUrls = mutableSetOf<String>()
-        val seenSubs = mutableSetOf<String>()
+        val seenSubs = mutableSetOf<List<String>>()
         // sid -> dub language name, so stream links say which audio they carry.
         val dubLabels = mutableMapOf<String, String>()
         fun dubTag(sid: String) = dubLabels[sid]?.let { " ($it)" } ?: ""
@@ -1089,12 +1108,16 @@ class MovieBoxHDProvider : MainAPI() {
         var captionScanned = 0
         val captionSeenAll = mutableSetOf<Pair<String, String>>()
         val captionLinkSeen = mutableSetOf<Pair<String, String>>()
-        val captionTried = mutableSetOf<Pair<String, String>>()
+        val captionTried = mutableSetOf<List<String>>()
         suspend fun collectFromPlayInfo(sid: String, se: Int, ep: Int) {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
             val streams = ((play.optJSONArray("streams")?.objects() ?: emptyList()) +
                 (play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()))
-                .distinctBy { listOf(it.optString("id"), it.optString("url"), it.optString("signCookie"), it.optString("resolutions")) }
+                .groupBy { listOf(it.optString("id"), it.optString("url"), it.optString("signCookie")) }
+                .values.map { group -> group.maxBy { st ->
+                    st.optString("resolutions").take(200).split(",")
+                        .mapNotNull { it.trim().toIntOrNull()?.takeIf { q -> q in 1..4320 } }.maxOrNull() ?: 0
+                } }
             var streamCount = 0
             streams.forEach { stream ->
                 if (streamCount >= 30 && captionBudget <= 0) return@forEach
@@ -1121,18 +1144,18 @@ class MovieBoxHDProvider : MainAPI() {
                     seenSubs.size < 500 && captionScanned < 5000 &&
                     (sid to streamId) !in captionSeenAll &&
                     (sid to link!!) !in captionLinkSeen &&
-                    captionTried.add(sid to "$streamId|$link")) {
+                    captionTried.add(listOf(sid, streamId, link))) {
                     captionBudget--
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
                     (dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=${Uri.encode(sid)}&streamId=${Uri.encode(streamId)}")
-                        ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { val u = it.optString("url"); isPlayableUrl(u) && seenSubs.none { k -> k.startsWith("$u|") } } }
+                        ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { val u = it.optString("url"); isPlayableUrl(u) && seenSubs.none { k -> k[0] == u } } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}")
-                            ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { val u = it.optString("url"); isPlayableUrl(u) && seenSubs.none { k -> k.startsWith("$u|") } } }
+                            ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { val u = it.optString("url"); isPlayableUrl(u) && seenSubs.none { k -> k[0] == u } } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
                             ?.optJSONArray("extCaptions")?.objects(500)
                         ?: emptyList()).also { caps ->
-                            if (caps.any { val u = it.optString("url"); isPlayableUrl(u) && seenSubs.none { k -> k.startsWith("$u|") } }) {
+                            if (caps.any { val u = it.optString("url"); isPlayableUrl(u) && seenSubs.none { k -> k[0] == u } }) {
                                 captionLinkSeen.add(sid to link)
                                 captionSeenAll.add(sid to streamId)
                             }
@@ -1315,7 +1338,7 @@ class MovieBoxHDProvider : MainAPI() {
     private suspend fun captionCallback(
         caption: JSONObject,
         subtitleCallback: (SubtitleFile) -> Unit,
-        seenSubs: MutableSet<String> = mutableSetOf(),
+        seenSubs: MutableSet<List<String>> = mutableSetOf(),
     ) {
         if (seenSubs.size >= 500) return
         val url = caption.optString("url").takeIf { isPlayableUrl(it) } ?: return
@@ -1323,7 +1346,7 @@ class MovieBoxHDProvider : MainAPI() {
             .ifBlank { caption.optString("lanName").trim().take(100) }
             .ifBlank { caption.optString("lan").trim().take(100) }
             .ifBlank { "Unknown" }
-        if (!seenSubs.add("$url|$lang")) return
+        if (!seenSubs.add(listOf(url, lang))) return
         subtitleCallback(newSubtitleFile(lang, url))
     }
 

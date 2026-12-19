@@ -306,7 +306,7 @@ def request(path, body=None, bootstrap=False):
                     if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
                         errors.append(f"{host} body too large/deep")
                         continue
-                    root = json_loads_strict(_raw) if _raw.strip() or not bootstrap else {}
+                    root = json_loads_strict(_raw.decode("utf-8", "replace")) if ktrim(_raw.decode("utf-8", "replace")) or not bootstrap else {}
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -381,6 +381,10 @@ def playable(url):
             _head = [int(g, 16) for g in low6.split(":") if g and "." not in g]
             if _head and 0xfec0 <= _head[0] <= 0xfeff:
                 return False
+            if _head and not 0x2000 <= _head[0] <= 0x3fff:
+                return False
+            if len(_head) >= 3 and _head[0] == 0x64 and _head[1] == 0xff9b and _head[2] == 1:
+                return False
             if len(_head) >= 2 and _head[0] == 0x2001 and (_head[1] == 0xdb8 or _head[1] < 0x200):
                 return False
             if sum(1 for g in low6.split(":") if "." in g) != 1 or "." not in low6.rsplit(":", 1)[1]:
@@ -433,6 +437,12 @@ def playable(url):
                 _exp = _vals
             if len(_exp) == 8:
                 if 0xfec0 <= _exp[0] <= 0xfeff:
+                    return False
+                if not 0x2000 <= _exp[0] <= 0x3fff:
+                    return False
+                if _exp[0] == 0x3fff and _exp[1] < 0x1000:
+                    return False
+                if _exp[0] == 0x64 and _exp[1] == 0xff9b and _exp[2] == 1:
                     return False
                 if _exp[0] == 0x2001 and (_exp[1] == 0xdb8 or _exp[1] < 0x200):
                     return False
@@ -697,7 +707,8 @@ if __name__ == "__main__":
     streams = streams + nested
     _seen_st = set(); _uniq = []
     for st in streams:
-        _k = (java_str(st.get("id")), java_str(st.get("url")), java_str(st.get("signCookie")), java_str(st.get("resolutions")))
+        _ck = java_str(st.get("signCookie"))
+        _k = (java_str(st.get("url")), _ck if _ck.strip() else "")
         if _k in _seen_st:
             continue
         _seen_st.add(_k); _uniq.append(st)
@@ -705,7 +716,7 @@ if __name__ == "__main__":
     check(streams, "play-info returned no streams (schema changed?)")
     check(any(playable(st.get("url")) for st in streams),
           "play-info streams all bumper/placeholder (no playable stream)")
-    check(any(range_ok(st["url"], {"Cookie": st["signCookie"]} if isinstance(st.get("signCookie"), str) and 0 < len(st["signCookie"]) <= 4096 and all(ord(c) == 9 or 32 <= ord(c) <= 126 for c in st["signCookie"]) else None) for st in streams[:6] if playable(st.get("url"))),
+    check(any(range_ok(st["url"], {"Cookie": st["signCookie"]} if isinstance(st.get("signCookie"), str) and st["signCookie"].strip() and len(st["signCookie"]) <= 4096 and all(ord(c) == 9 or 32 <= ord(c) <= 126 for c in st["signCookie"]) else None) for st in streams if playable(st.get("url"))),
           "play-info streams none streamable")
     if not all(isinstance(st.get("url"), str) and st["url"] for st in streams):
         print("WARN: play-info has stream(s) without url; provider ignores them")

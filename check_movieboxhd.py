@@ -134,8 +134,15 @@ def opt_int(v, default=0):
                 return ((n + 2**31) % 2**32) - 2**31
         except ValueError:
             pass
+        t = v.strip()
+        if t in ("NaN", "+NaN", "-NaN"):
+            return 0
+        if t in ("Infinity", "+Infinity"):
+            return 2**31 - 1
+        if t == "-Infinity":
+            return -2**31
         try:
-            f = float(v.strip())
+            f = float.fromhex(t.rstrip("fFdD")) if t.lower().lstrip("+-").startswith("0x") else float(t.rstrip("fFdD"))
         except ValueError:
             return default
         if f != f:
@@ -327,7 +334,7 @@ def request(path_q, method="GET", body=None, bootstrap=False):
                     if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
                         errors.append(f"{host} body too large/deep")
                         continue
-                    root = json_loads_strict(_raw) if _raw.strip() or not bootstrap else {}
+                    root = json_loads_strict(_raw.decode("utf-8", "replace")) if ktrim(_raw.decode("utf-8", "replace")) or not bootstrap else {}
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -386,7 +393,19 @@ def subjects_of(node):
             _add(r.get("subjects"))
             if len(out) >= 5000:
                 break
-    return out[:5000]
+    by_id = {}; order = []
+    for o in out[:5000]:
+        k = clean_id(o.get("subjectId"))
+        if k is None:
+            order.append(o); continue
+        if k not in by_id:
+            by_id[k] = dict(o); order.append(by_id[k])
+        else:
+            for key, val in o.items():
+                if key not in by_id[k] or by_id[k][key] is None or \
+                        (not java_str(by_id[k][key]).strip() and java_str(val).strip()):
+                    by_id[k][key] = val
+    return order
 
 def main():
     global DEADLINE
