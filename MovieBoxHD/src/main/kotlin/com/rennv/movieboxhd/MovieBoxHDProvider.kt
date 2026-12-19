@@ -523,14 +523,14 @@ class MovieBoxHDProvider : MainAPI() {
 
         val episodes = mutableListOf<Episode>()
         val seen = mutableSetOf<String>()
-        var seasonCount = 0
         for (sid in subjectIds) {
             val seasons = dataOfOrNull("/wefeed-mobile-bff/subject-api/season-info?subjectId=$sid")
                 ?.optJSONArray("seasons")?.objects() ?: continue
-            seasonCount = maxOf(seasonCount, seasons.size)
             for (season in seasons) {
                 val se = season.optInt("se", 1)
-                val maxEp = season.optInt("maxEp", 0)
+                // Bound server values: a bogus maxEp must not hang/OOM the STB.
+                if (se !in 1..100) continue
+                val maxEp = season.optInt("maxEp", 0).coerceIn(0, 5000)
                 for (ep in 1..maxEp) {
                     val key = "$sid|$se|$ep"
                     if (!seen.add(key)) continue
