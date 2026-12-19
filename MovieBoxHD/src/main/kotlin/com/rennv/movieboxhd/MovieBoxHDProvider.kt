@@ -599,7 +599,7 @@ class MovieBoxHDProvider : MainAPI() {
 
         // hasNext from the raw page size: a full page that filters down to
         // empty must not stop pagination.
-        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = raw.mapIndexed { i, it -> it.optString("subjectId").ifBlank { it.optString("title").ifBlank { it.optString("name") }.ifBlank { "#$i" }.let { t -> "t:$t" } } }.distinct().size >= 20)
+        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = raw.mapIndexed { i, it -> it.optString("subjectId").ifBlank { "#$i" } }.distinct().size >= 20)
     }
 
     override suspend fun search(query: String, page: Int): SearchResponseList {
@@ -609,7 +609,7 @@ class MovieBoxHDProvider : MainAPI() {
         val raw = subjectsOf(dataOf("/wefeed-mobile-bff/subject-api/search/v2", "POST", body))
         val list = raw.asSequence().mapNotNull { it.toSearchResponse(filterContent = true) }
             .distinctBy { it.url }.take(200).toList()
-        return list.toNewSearchResponseList(hasNext = raw.mapIndexed { i, it -> it.optString("subjectId").ifBlank { it.optString("title").ifBlank { it.optString("name") }.ifBlank { "#$i" }.let { t -> "t:$t" } } }.distinct().size >= 20)
+        return list.toNewSearchResponseList(hasNext = raw.mapIndexed { i, it -> it.optString("subjectId").ifBlank { "#$i" } }.distinct().size >= 20)
     }
 
     override suspend fun load(url: String): LoadResponse {
@@ -687,9 +687,9 @@ class MovieBoxHDProvider : MainAPI() {
             if (dsid !in subjectIds && subjectIds.size < 8) subjectIds += dsid
             if (dsid !in subjectIds) return@forEach
             if (dub.optBoolean("original")) {
-                dubNames[dsid] =
-                    dub.optString("lanName").trim().take(100).takeIf { it.isNotBlank() } ?: "Original"
-            } else {
+                dubNames[dsid] = dub.optString("lanName").trim().take(100)
+                    .takeIf { it.isNotBlank() } ?: dubNames[dsid] ?: "Original"
+            } else if (dsid !in dubNames) {
                 dub.optString("lanName").trim().take(100).takeIf { it.isNotBlank() }?.let { dubNames[dsid] = it }
             }
         }
@@ -848,6 +848,11 @@ class MovieBoxHDProvider : MainAPI() {
             val h = hours.groupValues[1].toDoubleOrNull() ?: return null
             // "2h45" and "2h 45m" both carry the minutes after the hour.
             val rest = value.substring(hours.range.last + 1)
+            val secAfter = Regex("^\\s*(\\d+)\\s*s", RegexOption.IGNORE_CASE).find(rest)
+            if (secAfter != null) {
+                val secs = secAfter.groupValues[1].toLongOrNull() ?: 0
+                return (h * 60 + (secs + 59) / 60).toLong().takeIf { it in 1..100000 }?.toInt()
+            }
             val minutes = Regex("(\\d+)").find(rest)?.groupValues?.get(1)?.toLongOrNull() ?: 0
             return (h * 60 + minutes).toLong().takeIf { it in 1..100000 }?.toInt()
         }
@@ -856,6 +861,7 @@ class MovieBoxHDProvider : MainAPI() {
             val v = sec.groupValues[1].toLongOrNull() ?: return null
             return ((v + 59) / 60).takeIf { it in 1..100000 }?.toInt()
         }
+        if (value.contains(":")) return null
         return Regex("(\\d+)").find(value)?.groupValues?.get(1)?.toLongOrNull()
             ?.takeIf { it in 1..100000 }?.toInt()
     }
@@ -892,7 +898,7 @@ class MovieBoxHDProvider : MainAPI() {
                     val o1 = hi shr 8; val o2 = hi and 255
                     if (o1 in listOf(0, 10, 127) || (o1 == 172 && o2 in 16..31) ||
                         (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254) ||
-                        (o1 == 100 && o2 in 64..127) || o1 >= 224) return false
+                        (o1 == 100 && o2 in 64..127) || (o1 == 198 && o2 in 18..19) || (o1 == 192 && o2 == 0) || o1 >= 224) return false
                 }
                 if (tail.contains(".")) {
                     val o = tail.split(".").map { it.toIntOrNull() }
@@ -900,7 +906,7 @@ class MovieBoxHDProvider : MainAPI() {
                         val oo = o.filterNotNull()
                         if (oo[0] in listOf(0, 10, 127) || (oo[0] == 172 && oo[1] in 16..31) ||
                             (oo[0] == 192 && oo[1] == 168) || (oo[0] == 169 && oo[1] == 254) ||
-                            (oo[0] == 100 && oo[1] in 64..127) || oo[0] >= 224) return false
+                            (oo[0] == 100 && oo[1] in 64..127) || (oo[0] == 198 && oo[1] in 18..19) || (oo[0] == 192 && oo[1] == 0) || oo[0] >= 224) return false
                     }
                 }
             }
@@ -919,7 +925,7 @@ class MovieBoxHDProvider : MainAPI() {
                 val o = oct.filterNotNull()
                 if (o[0] in listOf(0, 10, 127) || (o[0] == 172 && o[1] in 16..31) ||
                     (o[0] == 192 && o[1] == 168) || (o[0] == 169 && o[1] == 254) ||
-                    (o[0] == 100 && o[1] in 64..127) || o[0] >= 224) return false
+                    (o[0] == 100 && o[1] in 64..127) || (o[0] == 198 && o[1] in 18..19) || (o[0] == 192 && o[1] == 0) || o[0] >= 224) return false
             } else {
                 val groups = low6.split(":").filter { it.isNotEmpty() }
                 if (groups.size > 8 || groups.any { it.length > 4 }) return false
@@ -936,6 +942,14 @@ class MovieBoxHDProvider : MainAPI() {
                         tailG.map { it.toInt(16) }
                 } else vals.filterNotNull()
                 if (expanded.size == 8) {
+                    if (expanded[0] in 0xfec0..0xfeff) return false
+                    if (expanded[0] == 0x2002) {
+                        val o1 = expanded[1] shr 8; val o2 = expanded[1] and 255
+                        if (o1 in listOf(0, 10, 127) || (o1 == 172 && o2 in 16..31) ||
+                            (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254) ||
+                            (o1 == 100 && o2 in 64..127) || (o1 == 198 && o2 in 18..19) ||
+                            (o1 == 192 && o2 == 0) || o1 >= 224) return false
+                    }
                     if (expanded.all { it == 0 }) return false
                     if (expanded.take(7).all { it == 0 } && expanded[7] == 1) return false
                     val mappedExp = expanded.take(5).all { it == 0 } && expanded[5] == 0xffff
@@ -945,7 +959,7 @@ class MovieBoxHDProvider : MainAPI() {
                         val o1 = expanded[6] shr 8; val o2 = expanded[6] and 255
                         if (o1 in listOf(0, 10, 127) || (o1 == 172 && o2 in 16..31) ||
                             (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254) ||
-                            (o1 == 100 && o2 in 64..127) || o1 >= 224) return false
+                            (o1 == 100 && o2 in 64..127) || (o1 == 198 && o2 in 18..19) || (o1 == 192 && o2 == 0) || o1 >= 224) return false
                     }
                 }
                 val mapped = (low6.startsWith("::ffff:") || low6.startsWith("0:0:0:0:0:ffff:") ||
@@ -957,7 +971,7 @@ class MovieBoxHDProvider : MainAPI() {
                         val o1 = hi shr 8; val o2 = hi and 255
                         if (o1 in listOf(0, 10, 127) || (o1 == 172 && o2 in 16..31) ||
                             (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254) ||
-                            (o1 == 100 && o2 in 64..127) || o1 >= 224) return false
+                            (o1 == 100 && o2 in 64..127) || (o1 == 198 && o2 in 18..19) || (o1 == 192 && o2 == 0) || o1 >= 224) return false
                     }
                 }
             }
@@ -971,6 +985,9 @@ class MovieBoxHDProvider : MainAPI() {
         if (":" in authority && (authority.substringAfter(":").any { !it.isDigit() } ||
             authority.substringAfter(":").toIntOrNull() !in 1..65535)) return false
         if (host.isBlank() || host.length > 253 || !host.contains(".")) return false
+        val hostLow = host.lowercase(Locale.ROOT)
+        if (hostLow == "localhost" || hostLow.endsWith(".localhost") ||
+            hostLow == "localhost.localdomain" || hostLow.endsWith(".localhost.localdomain")) return false
         val labels = host.split(".")
         if (labels.any { it.length > 63 }) return false
         if (labels.any { it.isBlank() || it.startsWith("-") || it.endsWith("-") ||
@@ -985,7 +1002,7 @@ class MovieBoxHDProvider : MainAPI() {
                 (octets[0] == 172 && octets[1] in 16..31) ||
                 (octets[0] == 192 && octets[1] == 168) ||
                 (octets[0] == 169 && octets[1] == 254) ||
-                (octets[0] == 100 && octets[1] in 64..127) || octets[0] >= 224) return false
+                (octets[0] == 100 && octets[1] in 64..127) || (octets[0] == 198 && octets[1] in 18..19) || (octets[0] == 192 && octets[1] == 0) || octets[0] >= 224) return false
         }
         return true
     }
@@ -1052,7 +1069,7 @@ class MovieBoxHDProvider : MainAPI() {
                 val captionWorthy = (sentFresh || alreadySent) && link != null
                 if (captionWorthy && streamId.isNotBlank() && captionBudget > 0 &&
                     seenSubs.size < 500 && captionScanned < 5000 &&
-                    captionSeenAll.add(sid to streamId) &&
+                    (sid to streamId) !in captionSeenAll &&
                     (sid to link!!) !in captionLinkSeen) {
                     captionBudget--
                     // takeIf isNotEmpty: an empty array is "no captions
@@ -1064,8 +1081,10 @@ class MovieBoxHDProvider : MainAPI() {
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
                             ?.optJSONArray("extCaptions")?.objects(500)
                         ?: emptyList()).also { caps ->
-                            if (caps.any { val u = it.optString("url"); isPlayableUrl(u) && u !in seenSubs })
+                            if (caps.any { val u = it.optString("url"); isPlayableUrl(u) && u !in seenSubs }) {
                                 captionLinkSeen.add(sid to link)
+                                captionSeenAll.add(sid to streamId)
+                            }
                         }
                         .forEach { if (++captionScanned <= 5000) captionCallback(it, subtitleCallback, seenSubs) }
                 }
@@ -1138,8 +1157,9 @@ class MovieBoxHDProvider : MainAPI() {
                 resourceSids += sid
             if (sid in resourceSids) {
                 if (dub.optBoolean("original")) {
-                    dubLabels[sid] = dub.optString("lanName").trim().take(100).takeIf { it.isNotBlank() } ?: "Original"
-                } else {
+                    dubLabels[sid] = dub.optString("lanName").trim().take(100)
+                        .takeIf { it.isNotBlank() } ?: dubLabels[sid] ?: "Original"
+                } else if (sid !in dubLabels) {
                     dub.optString("lanName").trim().take(100).takeIf { it.isNotBlank() }?.let { dubLabels[sid] = it }
                 }
             }

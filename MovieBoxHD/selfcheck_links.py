@@ -114,6 +114,31 @@ def json_depth_ok(raw):
     return True
 
 
+def java_dumps(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return java_str(v)
+    if isinstance(v, str):
+        return json.dumps(v, ensure_ascii=False)
+    if isinstance(v, list):
+        return "[" + ",".join(java_dumps(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{" + ",".join(json.dumps(str(k), ensure_ascii=False) + ":" + java_dumps(x) for k, x in v.items()) + "}"
+    return "null"
+
+
+def take16(s, n):
+    out = []
+    used = 0
+    for ch in s:
+        w = 2 if ord(ch) > 0xFFFF else 1
+        if used + w > n:
+            break
+        out.append(ch); used += w
+    return "".join(out)
+
+
 def java_str(v):
     # Mirror JSONObject.optString numeric coercion (Java Double.toString).
     if isinstance(v, bool):
@@ -128,7 +153,7 @@ def java_str(v):
     if isinstance(v, float):
         return _java_float(v)
     if isinstance(v, (list, dict)):
-        return json.dumps(v, separators=(",", ":"), ensure_ascii=False)
+        return java_dumps(v)
     return v if isinstance(v, str) else ""
 
 
@@ -138,7 +163,7 @@ def clean_id(v):
     if isinstance(v, bool):
         v = "true" if v else "false"
     if isinstance(v, (list, dict)):
-        v = json.dumps(v, separators=(",", ":"), ensure_ascii=False)
+        v = java_dumps(v)
     if isinstance(v, float):
         s = _java_float(v)
     elif isinstance(v, int) and not -2**63 <= v < 2**63:
@@ -181,7 +206,7 @@ class _GuardedRedirect(urllib.request.HTTPRedirectHandler):
             raise urllib.error.URLError(f"redirect to non-public host: {newurl}")
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         old_p, new_p = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
-        if new is not None and (new_p.hostname != old_p.hostname
+        if new is not None and ((new_p.hostname, new_p.port) != (old_p.hostname, old_p.port)
                 or (old_p.scheme == "https" and new_p.scheme == "http")):
             new.headers = {k: v for k, v in new.headers.items()
                            if k.lower() not in ("authorization", "x-tr-signature", "x-client-token", "x-client-info")}
@@ -314,7 +339,7 @@ def playable(url):
                 _hi = int(_parts[-2], 16); _o1, _o2 = _hi >> 8, _hi & 255
                 if _o1 in (0, 10, 127) or (_o1 == 172 and 16 <= _o2 <= 31) or \
                    (_o1 == 192 and _o2 == 168) or (_o1 == 169 and _o2 == 254) or \
-                   (_o1 == 100 and 64 <= _o2 <= 127) or _o1 >= 224:
+                   (_o1 == 100 and 64 <= _o2 <= 127) or (_o1 == 198 and _o2 in (18, 19)) or (_o1 == 192 and _o2 == 0) or _o1 >= 224:
                     return False
         if low6 in ("::1", "0:0:0:0:0:0:0:1", "::") or low6.startswith(("fe8", "fe9", "fea", "feb", "fc", "fd", "ff")):
             return False
@@ -333,7 +358,7 @@ def playable(url):
             o = [int(x) for x in parts]
             if o[0] in (0, 10, 127) or (o[0] == 172 and 16 <= o[1] <= 31) or \
                (o[0] == 192 and o[1] == 168) or (o[0] == 169 and o[1] == 254) or \
-               (o[0] == 100 and 64 <= o[1] <= 127) or o[0] >= 224:
+               (o[0] == 100 and 64 <= o[1] <= 127) or (o[0] == 198 and o[1] in (18, 19)) or (o[0] == 192 and o[1] == 0) or o[0] >= 224:
                 return False
         else:
             groups = [g for g in low6.split(":") if g]
@@ -351,6 +376,15 @@ def playable(url):
             else:
                 _exp = _vals
             if len(_exp) == 8:
+                if 0xfec0 <= _exp[0] <= 0xfeff:
+                    return False
+                if _exp[0] == 0x2002:
+                    _o1, _o2 = _exp[1] >> 8, _exp[1] & 255
+                    if _o1 in (0, 10, 127) or (_o1 == 172 and 16 <= _o2 <= 31) or \
+                       (_o1 == 192 and _o2 == 168) or (_o1 == 169 and _o2 == 254) or \
+                       (_o1 == 100 and 64 <= _o2 <= 127) or (_o1 == 198 and _o2 in (18, 19)) or \
+                       (_o1 == 192 and _o2 == 0) or _o1 >= 224:
+                        return False
                 if all(v == 0 for v in _exp):
                     return False
                 if all(v == 0 for v in _exp[:7]) and _exp[7] == 1:
@@ -361,7 +395,7 @@ def playable(url):
                     _o1, _o2 = _exp[6] >> 8, _exp[6] & 255
                     if _o1 in (0, 10, 127) or (_o1 == 172 and 16 <= _o2 <= 31) or \
                        (_o1 == 192 and _o2 == 168) or (_o1 == 169 and _o2 == 254) or \
-                       (_o1 == 100 and 64 <= _o2 <= 127) or _o1 >= 224:
+                       (_o1 == 100 and 64 <= _o2 <= 127) or (_o1 == 198 and _o2 in (18, 19)) or (_o1 == 192 and _o2 == 0) or _o1 >= 224:
                         return False
             mapped = low6.startswith("::ffff:") or low6.startswith("0:0:0:0:0:ffff:") or \
                 (low6.startswith("::") and len(groups) == 2)
@@ -369,13 +403,18 @@ def playable(url):
                 hi = int(groups[-2], 16); o1, o2 = hi >> 8, hi & 255
                 if o1 in (0, 10, 127) or (o1 == 172 and 16 <= o2 <= 31) or \
                    (o1 == 192 and o2 == 168) or (o1 == 169 and o2 == 254) or \
-                   (o1 == 100 and 64 <= o2 <= 127) or o1 >= 224:
+                   (o1 == 100 and 64 <= o2 <= 127) or (o1 == 198 and o2 in (18, 19)) or (o1 == 192 and o2 == 0) or o1 >= 224:
                     return False
         rest = authority[close + 1:]
         if rest and (not rest.startswith(":") or not rest[1:].isdecimal() or len(rest[1:].lstrip('0')) > 5 or not 1 <= int(rest[1:].lstrip('0') or '0') <= 65535):
             return False
     else:
-        host = authority.split(":")[0][:-1] if authority.split(":")[0].endswith(".") else authority.split(":")[0]
+        host = authority.split(":")[0]
+        if host.endswith("."):
+            host = host[:-1]
+        _hl = host.lower()
+        if _hl == "localhost" or _hl.endswith(".localhost") or _hl == "localhost.localdomain" or _hl.endswith(".localhost.localdomain"):
+            return False
         if ":" in authority and (not authority.split(":", 1)[1].isdecimal() or len(authority.split(":", 1)[1].lstrip("0")) > 5 or not 1 <= int(authority.split(":", 1)[1].lstrip("0") or "0") <= 65535):
             return False
         if not host or len(host.encode('utf-16-le')) // 2 > 253 or "." not in host:
@@ -398,7 +437,7 @@ def playable(url):
                 return False
             if octets[0] in (0, 10, 127) or (octets[0] == 172 and 16 <= octets[1] <= 31) or \
                (octets[0] == 192 and octets[1] == 168) or (octets[0] == 169 and octets[1] == 254) or \
-               (octets[0] == 100 and 64 <= octets[1] <= 127) or octets[0] >= 224:
+               (octets[0] == 100 and 64 <= octets[1] <= 127) or (octets[0] == 198 and octets[1] in (18, 19)) or (octets[0] == 192 and octets[1] == 0) or octets[0] >= 224:
                 return False
     u = url.lower()
     return not any(m in u for m in (
@@ -451,14 +490,14 @@ def range_ok(url, headers=None, _depth=0):
             # A 23s bumper is tiny; a real movie file is not. When the
             # server reports the total size, require a plausible one.
             # 200 (Range ignored): Content-Length is the total size.
+            if len(body) < 65536:
+                return False  # EOF under 64 KB cannot be a movie file
             crange = r.headers.get("Content-Range") or ""
             if "/" in crange:
                 try:
                     return int(crange.rsplit("/", 1)[1]) >= 1_000_000
                 except ValueError:
                     pass
-            if len(body) < 65536:
-                return False  # EOF under 64 KB cannot be a movie file
             clen = r.headers.get("Content-Length") or ""
             # Without a reported total >= 1 MB the 64 KiB head cannot
             # rule out a small bumper: require the evidence.
@@ -474,7 +513,7 @@ def web_play(sid, se, ep):
     def _dp(o):
         v = (o or {}).get("detailUrl")
         v = java_str(v)
-        seg = v[:2000].split("?")[0].split("#")[0].rstrip("/").split("/")[-1]
+        seg = take16(v, 2000).split("?")[0].split("#")[0].rstrip("/").split("/")[-1]
         return seg if seg.strip() and len(seg.encode('utf-16-le')) // 2 <= 500 else ""
     if not _dp(detail):
         try:
@@ -589,14 +628,14 @@ if __name__ == "__main__":
     play = next((_play_root[k] for k in ("data","subject") if isinstance(_play_root.get(k), dict)), None) if isinstance(_play_root, dict) else None
     play = play if isinstance(play, dict) else {}
     streams = dicts(play.get("streams"))
-    if not any(playable(st.get("url")) for st in streams):
-        nested = dicts((play.get("data") or {}).get("streams")) if isinstance(play.get("data"), dict) else []
-        if nested:
-            streams = nested
+    nested = dicts((play.get("data") or {}).get("streams")) if isinstance(play.get("data"), dict) else []
+    streams = streams + nested
     streams = [st for st in streams if playable(st.get("url"))][:30] or streams[:30]
     check(streams, "play-info returned no streams (schema changed?)")
     check(any(playable(st.get("url")) for st in streams),
           "play-info streams all bumper/placeholder (no playable stream)")
+    check(any(range_ok(st["url"]) for st in streams[:6] if playable(st.get("url"))),
+          "play-info streams none streamable")
     if not all(isinstance(st.get("url"), str) and st["url"] for st in streams):
         print("WARN: play-info has stream(s) without url; provider ignores them")
     # Bumper/placeholder URLs must be rejected by the playable filter;

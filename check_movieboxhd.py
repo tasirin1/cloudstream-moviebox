@@ -148,6 +148,31 @@ def json_depth_ok(raw):
     return True
 
 
+def java_dumps(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return java_str(v)
+    if isinstance(v, str):
+        return json.dumps(v, ensure_ascii=False)
+    if isinstance(v, list):
+        return "[" + ",".join(java_dumps(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{" + ",".join(json.dumps(str(k), ensure_ascii=False) + ":" + java_dumps(x) for k, x in v.items()) + "}"
+    return "null"
+
+
+def take16(s, n):
+    out = []
+    used = 0
+    for ch in s:
+        w = 2 if ord(ch) > 0xFFFF else 1
+        if used + w > n:
+            break
+        out.append(ch); used += w
+    return "".join(out)
+
+
 def java_str(v):
     # Mirror JSONObject.optString numeric coercion (Java Double.toString).
     if isinstance(v, bool):
@@ -162,14 +187,14 @@ def java_str(v):
     if isinstance(v, float):
         return _java_float(v)
     if isinstance(v, (list, dict)):
-        return json.dumps(v, separators=(",", ":"), ensure_ascii=False)
+        return java_dumps(v)
     return v if isinstance(v, str) else ""
 
 def clean_id(v):
     if v is None:
         return None
     if isinstance(v, (list, dict)):
-        s = json.dumps(v, separators=(",", ":"), ensure_ascii=False)
+        s = java_dumps(v)
     else:
         s = java_str(v).strip()
     if not s or len(s.encode('utf-16-le')) // 2 > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
@@ -218,7 +243,7 @@ class _GuardedRedirect(urllib.request.HTTPRedirectHandler):
             raise urllib.error.URLError(f"redirect to non-public host: {newurl}")
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         old_p, new_p = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
-        if new is not None and (new_p.hostname != old_p.hostname
+        if new is not None and ((new_p.hostname, new_p.port) != (old_p.hostname, old_p.port)
                 or (old_p.scheme == "https" and new_p.scheme == "http")):
             new.headers = {k: v for k, v in new.headers.items()
                            if k.lower() not in ("authorization", "x-tr-signature", "x-client-token", "x-client-info")}
@@ -341,14 +366,14 @@ def main():
             continue
         _india = __import__("re").compile(r"(?<![A-Za-z0-9_])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9_])")
         def _allowed(x):
-            _raw = java_str(x.get("title"))[:2000]
+            _raw = take16(java_str(x.get("title")), 2000)
             if not _raw.strip():
-                _raw = java_str(x.get("name"))[:2000]
-            _t = _raw.strip()[:500]
+                _raw = take16(java_str(x.get("name")), 2000)
+            _t = take16(_raw.strip(), 500)
             if not _t:
                 return False
-            _hay = (_t + " " + java_str(x.get("countryName"))[:2000].strip()[:200].lower().replace(".", "")
-                    + " " + java_str(x.get("genre"))[:2000].strip()[:1000].lower()).lower()
+            _hay = (_t + " " + take16(take16(java_str(x.get("countryName")), 2000).strip(), 200).lower().replace(".", "")
+                    + " " + take16(take16(java_str(x.get("genre")), 2000).strip(), 1000).lower()).lower()
             return not _india.search(_hay)
         _seen_c = set(); _cands = []
         for s in subjects_of(d):
