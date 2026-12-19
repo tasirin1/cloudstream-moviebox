@@ -148,7 +148,7 @@ def absorb(x_user):
     elif isinstance(t, int): t = str(t) if -2**63 <= t < 2**63 else (_java_float(float(t)) if abs(t) < 10**308 else ("Infinity" if t > 0 else "-Infinity"))
     elif isinstance(t, float):
         t = _java_float(t)
-    if isinstance(t, str) and t and len(t) <= 4096 and all(33 <= ord(c) <= 126 for c in t):
+    if isinstance(t, str) and t and t.lower() != "null" and len(t) <= 4096 and all(33 <= ord(c) <= 126 for c in t):
         token[0] = t
 
 

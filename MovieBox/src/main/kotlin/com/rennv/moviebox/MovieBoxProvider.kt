@@ -402,7 +402,7 @@ class MovieBoxProvider : MainAPI() {
     }
 
     private fun qualityOf(raw: String): Int =
-        raw.trim().trim('[', ']').take(20000).replace(Regex("\\s*x\\s*"), "x").split(',', ';', '|', ' ', '/').mapNotNull { tok ->
+        raw.trim().trim('[', ']').take(20000).replace(Regex("\\s*[x×]\\s*"), "x").split(',', ';', '|', ' ', '/').mapNotNull { tok ->
             val t = tok.trim().lowercase(Locale.ROOT)
             when {
                 t.startsWith("4k") || t.startsWith("uhd") -> 2160
@@ -411,7 +411,7 @@ class MovieBoxProvider : MainAPI() {
                 t.startsWith("fhd") || t.startsWith("fullhd") -> 1080
                 t.startsWith("hd") && !t.startsWith("hdr") -> Regex("(\\d{3,4})p").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 720
                 t.startsWith("sd") && !t.startsWith("sdr") -> Regex("(\\d{3,4})p").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 480
-                else -> Regex("(\\d{3,4})[pi]").find(t)?.groupValues?.get(1)?.toIntOrNull()
+                else -> Regex("(\\d{3,4})(?:[pi]|hd|fhd|uhd)").find(t)?.groupValues?.get(1)?.toIntOrNull()
                     ?: t.split("x").mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 }?.minOrNull()
                     ?: t.toIntOrNull()
             }?.takeIf { it in 1..4320 }
@@ -547,7 +547,7 @@ class MovieBoxProvider : MainAPI() {
                 }
             }
         }
-        return ordered to maxOf(ordered.size, maxField, if (resultsTotal > 0 && fieldTotal == resultsTotal && ordered.size >= 20) resultsTotal else 0)
+        return ordered to maxOf(ordered.size, maxField, if (resultsTotal > 0 && fieldTotal == resultsTotal && ordered.size >= 10) resultsTotal else 0)
     }
 
     private fun JSONArray.objects(limit: Int = 10000): List<JSONObject> =
@@ -580,7 +580,7 @@ class MovieBoxProvider : MainAPI() {
     }
 
     private fun cleanId(raw: String): String? =
-        raw.trim().takeIf { it.isNotBlank() && !it.equals("null", true) && it.length <= 100 && it.none { c -> c == '|' || c == '/' || c.code <= 32 || c.code == 127 } }
+        raw.trim().takeIf { it.isNotBlank() && !it.equals("null", true) && !it.equals("undefined", true) && !it.equals("NaN", true) && it != "0" && it.length <= 100 && it.none { c -> c == '|' || c == '/' || c.code <= 32 || c.code == 127 } }
 
     private fun JSONObject.toSearchResponse(onlyType: TvType? = null, filterContent: Boolean = true, strictWestern: Boolean = false): SearchResponse? {
         val id = cleanId(optString("subjectId")) ?: return null
@@ -728,7 +728,7 @@ class MovieBoxProvider : MainAPI() {
         val tags = data.optString("genre").takeIf { !it.trim().equals("null", true) }.orEmpty().trim().take(1000).split(",", "/", "|").map { it.trim().take(50) }.filter { it.isNotEmpty() }.take(20)
         val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: data.optString("cover").takeIf { validHttpUrl(it) }
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7) || data.optString("subjectType").contains("serie", true) || data.optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) }
-        val score = data.optString("imdbRatingValue").trim().take(20).let { v -> val n = v.substringBefore("/").trim().replace(",", ".").toDoubleOrNull(); if (v.contains("/100") && n != null) n / 10 else n }
+        val score = data.optString("imdbRatingValue").trim().take(20).let { v -> val n = v.substringBefore("/").substringBefore("%").trim().replace(",", ".").toDoubleOrNull(); if ((v.replace(" ", "").contains("/100") || v.contains("%")) && n != null) n / 10 else n }
             ?.takeIf { it in 0.0..10.0 }?.let { Score.from10(it.toString()) }
         val actors = data.optJSONArray("staffList")?.objects()
             ?.filter { it.optInt("staffType") == 1 }
