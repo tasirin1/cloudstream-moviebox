@@ -402,7 +402,7 @@ class MovieBoxProvider : MainAPI() {
     }
 
     private fun qualityOf(raw: String): Int =
-        raw.trim().trim('[', ']').take(20000).split(',', ';', '|', ' ', '/').mapNotNull { tok ->
+        raw.trim().trim('[', ']').take(20000).replace(Regex("\\s*x\\s*"), "x").split(',', ';', '|', ' ', '/').mapNotNull { tok ->
             val t = tok.trim().lowercase(Locale.ROOT)
             when {
                 t.startsWith("4k") || t.startsWith("uhd") -> 2160
@@ -419,14 +419,14 @@ class MovieBoxProvider : MainAPI() {
 
     private fun pickData(root: JSONObject): JSONObject? {
         val usableKeys = listOf("subjectList", "subjects", "items", "results", "title", "name", "streams", "resourceDetectors", "dubs", "detailUrl", "movieItems", "extCaptions", "data", "list", "pager", "seasons")
-        val picked = root.optJSONObject("data")?.takeIf { d -> usableKeys.any { d.has(it) && d.optString(it).isNotBlank() && d.optString(it) !in listOf("{}", "[]", "0", "[\"\"]", "[{}]", "[{\"subjectId\":\"\"}]") } }
+        val picked = root.optJSONObject("data")?.takeIf { d -> usableKeys.any { d.has(it) && d.optString(it).isNotBlank() && d.optString(it) !in listOf("{}", "[]", "0", "[\"\"]", "[{}]", "[{\"subjectId\":\"\"}]", "[[]]", "[[{}]]") } }
             ?: root.optJSONObject("subject") ?: root.optJSONObject("data")
         val sibling = if (picked === root.optJSONObject("subject")) root.optJSONObject("data") else root.optJSONObject("subject")
         sibling?.let { subj ->
             if (picked != null && subj !== picked) {
                 val ks = subj.keys()
                 while (ks.hasNext()) { val k = ks.next()
-                    if (!picked.has(k) || picked.optString(k).isBlank() || picked.optString(k).trim().replace(" ", "") in listOf("{}", "[]", "0", "null", "[{}]", "[{\"subjectId\":\"\"}]", "{\"url\":\"\"}") || (k == "cover" && !validHttpUrl(picked.optString(k)) && !validHttpUrl(picked.optJSONObject(k)?.optString("url") ?: "")))
+                    if (!picked.has(k) || picked.optString(k).isBlank() || picked.optString(k).trim().replace(" ", "") in listOf("{}", "[]", "0", "null", "[{}]", "[{\"subjectId\":\"\"}]", "[[]]", "[[{}]]", "{\"url\":\"\"}") || (k == "cover" && !validHttpUrl(picked.optString(k)) && !validHttpUrl(picked.optJSONObject(k)?.optString("url") ?: "")))
                         picked.put(k, subj.opt(k)) }
             }
         }
@@ -580,7 +580,7 @@ class MovieBoxProvider : MainAPI() {
     }
 
     private fun cleanId(raw: String): String? =
-        raw.trim().takeIf { it.isNotBlank() && it.length <= 100 && it.none { c -> c == '|' || c == '/' || c.code <= 32 || c.code == 127 } }
+        raw.trim().takeIf { it.isNotBlank() && it != "null" && it.length <= 100 && it.none { c -> c == '|' || c == '/' || c.code <= 32 || c.code == 127 } }
 
     private fun JSONObject.toSearchResponse(onlyType: TvType? = null, filterContent: Boolean = true, strictWestern: Boolean = false): SearchResponse? {
         val id = cleanId(optString("subjectId")) ?: return null
@@ -706,14 +706,14 @@ class MovieBoxProvider : MainAPI() {
         (if (data === root.optJSONObject("subject")) root.optJSONObject("data") else root.optJSONObject("subject"))?.let { subj ->
             if (subj !== data) {
                 val ks = subj.keys()
-                while (ks.hasNext()) { val k = ks.next(); if (!data.has(k) || data.optString(k).isBlank() || data.optString(k).trim().replace(" ", "") in listOf("{}", "[]", "0", "null", "{\"url\":\"\"}", "[{}]", "[{\"subjectId\":\"\"}]") || (k == "cover" && !validHttpUrl(data.optString(k)) && !validHttpUrl(data.optJSONObject(k)?.optString("url") ?: ""))) data.put(k, subj.opt(k)) }
+                while (ks.hasNext()) { val k = ks.next(); if (!data.has(k) || data.optString(k).isBlank() || data.optString(k).trim().replace(" ", "") in listOf("{}", "[]", "0", "null", "{\"url\":\"\"}", "[{}]", "[{\"subjectId\":\"\"}]", "[[]]", "[[{}]]") || (k == "cover" && !validHttpUrl(data.optString(k)) && !validHttpUrl(data.optJSONObject(k)?.optString("url") ?: ""))) data.put(k, subj.opt(k)) }
             }
         }
         var altDetail: JSONObject? = null
         dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")?.also { altDetail = it }?.let { alt ->
             val ks = alt.keys()
             while (ks.hasNext()) { val k = ks.next()
-                if (!data.has(k) || data.optString(k).isBlank() || data.optString(k).trim().replace(" ", "") in listOf("{}", "[]", "0", "null", "{\"url\":\"\"}", "[{}]", "[{\"subjectId\":\"\"}]") || (k == "cover" && !validHttpUrl(data.optString(k)) && !validHttpUrl(data.optJSONObject(k)?.optString("url") ?: ""))) data.put(k, alt.opt(k)) }
+                if (!data.has(k) || data.optString(k).isBlank() || data.optString(k).trim().replace(" ", "") in listOf("{}", "[]", "0", "null", "{\"url\":\"\"}", "[{}]", "[{\"subjectId\":\"\"}]", "[[]]", "[[{}]]") || (k == "cover" && !validHttpUrl(data.optString(k)) && !validHttpUrl(data.optJSONObject(k)?.optString("url") ?: ""))) data.put(k, alt.opt(k)) }
         }
         val titleRaw = data.optString("title").trim().takeIf { it != "null" }.orEmpty().ifBlank { data.optString("name").trim().takeIf { it != "null" }.orEmpty() }.take(1000)
         // Strip a trailing " [tag]" only; "[REC]" is a real title.
@@ -728,7 +728,7 @@ class MovieBoxProvider : MainAPI() {
         val tags = data.optString("genre").takeIf { it.trim() != "null" }.orEmpty().trim().take(1000).split(",").map { it.trim().take(50) }.filter { it.isNotEmpty() }.take(20)
         val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: data.optString("cover").takeIf { validHttpUrl(it) }
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7) || data.optString("subjectType").contains("serie", true) || data.optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) }
-        val score = data.optString("imdbRatingValue").trim().take(20).toDoubleOrNull()
+        val score = data.optString("imdbRatingValue").trim().take(20).substringBefore("/").trim().toDoubleOrNull()
             ?.takeIf { it in 0.0..10.0 }?.let { Score.from10(it.toString()) }
         val actors = data.optJSONArray("staffList")?.objects()
             ?.filter { it.optInt("staffType") == 1 }
@@ -1351,7 +1351,7 @@ class MovieBoxProvider : MainAPI() {
         }
         val detailPath = detail?.optString("detailUrl").orEmpty()
             .substringBefore("?").substringBefore("#").trimEnd('/').substringAfterLast("/")
-            .takeIf { it.length <= 500 } ?: ""
+            .takeIf { it.length <= 500 && it != "null" } ?: ""
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             var webCount = 0
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()
