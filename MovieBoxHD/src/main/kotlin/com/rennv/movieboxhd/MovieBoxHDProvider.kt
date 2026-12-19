@@ -369,7 +369,7 @@ class MovieBoxHDProvider : MainAPI() {
                 dataOf("/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=$value&page=$page&perPage=20")
             )
             else -> {
-                val channelId = value.substringAfter("|", "1").ifBlank { "1" }
+                val channelId = value.substringAfter("|", value).ifBlank { "1" }
                 val body = JSONObject()
                     .put("page", page).put("perPage", 20)
                     .put("channelId", channelId)
@@ -382,16 +382,18 @@ class MovieBoxHDProvider : MainAPI() {
         val sorted = if (kind == "list") raw.sortedByDescending { it.optString("releaseDate") } else raw
         val list = sorted.mapNotNull { it.toSearchResponse(onlyType, filterContent = true, strictWestern = strictWestern) }
 
-        return newHomePageResponse(listOf(HomePageList(request.name, list)))
+        // hasNext from the raw page size: a full page that filters down to
+        // empty must not stop pagination.
+        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = raw.size >= 20)
     }
 
     override suspend fun search(query: String, page: Int): SearchResponseList {
         val body = JSONObject()
             .put("page", page).put("perPage", 20).put("keyword", query)
             .toString()
-        val list = subjectsOf(dataOf("/wefeed-mobile-bff/subject-api/search/v2", "POST", body))
-            .mapNotNull { it.toSearchResponse(filterContent = true) }
-        return list.toNewSearchResponseList()
+        val raw = subjectsOf(dataOf("/wefeed-mobile-bff/subject-api/search/v2", "POST", body))
+        val list = raw.mapNotNull { it.toSearchResponse(filterContent = true) }
+        return list.toNewSearchResponseList(hasNext = raw.size >= 20)
     }
 
     override suspend fun load(url: String): LoadResponse {
