@@ -219,9 +219,9 @@ def subjects_of(node):
     for r in dicts(node.get("results")):
         out += dicts(r.get("subjects"))
     seen, dedup = set(), []
-    for x in out:
-        k = str(x.get("subjectId") or x.get("title") or "")
-        if k not in seen:
+    for x in out[:200]:  # provider subjectsOf cap
+        k = str(x.get("subjectId") or "")
+        if not k or k not in seen:
             seen.add(k); dedup.append(x)
     return dedup
 
@@ -319,7 +319,7 @@ def main():
             _raw = resp.read(8_388_609)
             root = json.loads(_raw) if len(_raw) <= 8_388_608 else {}
         _data = root.get("data") if isinstance(root, dict) else None
-        items = dicts(_data.get("movieItems")) if isinstance(_data, dict) else []
+        items = dicts(_data.get("movieItems"))[:50] if isinstance(_data, dict) else []
     except Exception as e:
         raise SystemExit(f"FAIL: recommend endpoint: {type(e).__name__}: {e}")
     import re as _re

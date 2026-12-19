@@ -318,8 +318,8 @@ if __name__ == "__main__":
     # Same sources as provider detector path: resourceLink, url, and
     # downloadUrl (movie only, which SID is).
     real = []
-    for d in dicts(detail.get("resourceDetectors")):
-        for r in dicts(d.get("resolutionList")):
+    for d in dicts(detail.get("resourceDetectors"))[:50]:
+        for r in dicts(d.get("resolutionList"))[:50]:
             for key in ("resourceLink", "url"):
                 if playable(r.get(key)):
                     real.append(r[key])
@@ -348,9 +348,9 @@ if __name__ == "__main__":
     _play_root = request(f"/wefeed-mobile-bff/subject-api/play-info?subjectId={SID}&se=0&ep=0")
     play = next((_play_root[k] for k in ("data","subject") if isinstance(_play_root.get(k), dict)), None) if isinstance(_play_root, dict) else None
     play = play if isinstance(play, dict) else {}
-    streams = dicts(play.get("streams"))
+    streams = dicts(play.get("streams"))[:30]
     if not any(playable(st.get("url")) for st in streams):
-        nested = dicts((play.get("data") or {}).get("streams")) if isinstance(play.get("data"), dict) else []
+        nested = dicts((play.get("data") or {}).get("streams"))[:30] if isinstance(play.get("data"), dict) else []
         if nested:
             streams = nested
     check(streams, "play-info returned no streams (schema changed?)")
@@ -371,7 +371,7 @@ if __name__ == "__main__":
     # loudly when H5 breaks, or the regression ships unnoticed.
     try:
         web_root = web_play(SERIES_SID, 1, 1)
-        web_streams = [st for st in dicts((web_root.get("data") or {}).get("streams"))
+        web_streams = [st for st in dicts((web_root.get("data") or {}).get("streams"))[:30]
                        if playable(st.get("url"))]
     except SystemExit:
         raise
