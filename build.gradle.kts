@@ -81,6 +81,13 @@ subprojects {
             targetSdk = 35
         }
 
+        lint {
+            // minSdk 21 / STB API 23: an API 24+ call must fail CI,
+            // not crash on the device. Denylist dex checks stay as belt.
+            checkOnly += "NewApi"
+            abortOnError = true
+        }
+
         compileOptions {
             // com.lagradost:cloudstream3:pre-release is built for JVM 11.
             sourceCompatibility = JavaVersion.VERSION_11
@@ -106,8 +113,10 @@ subprojects {
         cloudstream("com.lagradost:cloudstream3:pre-release")
         implementation(kotlin("stdlib"))
         implementation("com.github.Blatzar:NiceHttp:8b37c52dde19c8ad3a57e51498c2856d3518be6c") // 0.4.16, pinned by commit
-        implementation("org.jsoup:jsoup:1.24.1")
-        implementation("androidx.annotation:annotation:1.11.0")
+        // OkHttp types are used directly in the providers; declare the
+        // version NiceHttp 0.4.16 itself brings instead of relying on
+        // its transitive scope. (jsoup/annotation were unused: removed.)
+        implementation("com.squareup.okhttp3:okhttp:5.3.2")
         implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     }
 }

@@ -23,3 +23,11 @@ __pycache__/
 *.key
 credentials*.json
 google-services.json
+.envrc
+*.pfx
+*.der
+id_rsa*
+id_ed25519*
+credentials*
+service-account*.json
+*.token

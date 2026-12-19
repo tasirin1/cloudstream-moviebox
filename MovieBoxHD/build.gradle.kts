@@ -2,7 +2,7 @@ version = 31
 
 cloudstream {
     language = "id"
-    description = "MovieBoxHD (moviebox.ph) - kategori sama seperti web, label dub, judul episode asli"
+    description = "MovieBoxHD (movie-box.co) - kategori sama seperti web, label dub, judul episode asli"
 
     /**
      * 0: Down, 1: Ok, 2: Slow, 3: Beta only

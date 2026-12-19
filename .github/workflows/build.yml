@@ -14,6 +14,8 @@ on:
       - '**/*.md'
       - 'check_*.py'
       - 'MovieBoxHD/*.py'
+      - '.github/dependabot.yml'
+      - '.gitignore'
 
 jobs:
   # Build + verify with a read-only token: Gradle/JitPack dependency
@@ -66,7 +68,7 @@ jobs:
       - name: Build plugins
         run: |
           cd "$GITHUB_WORKSPACE/src"
-          gradle make makePluginsJson --no-daemon --stacktrace
+          gradle lint make makePluginsJson --no-daemon --stacktrace
           ls -la build/plugins.json
 
       - name: Checkout builds branch
@@ -122,6 +124,16 @@ jobs:
               if e.get("apiVersion") != 1 or e.get("tvTypes") != ["Movie", "TvSeries"] \
                       or e.get("internalName") != e.get("name") or e.get("language") != "id":
                   bad.append(f"{name}: apiVersion/tvTypes/internalName/language mismatch")
+              want_desc = f"{e.get('name')} (movie-box.co) - kategori sama seperti web, label dub, judul episode asli"
+              if e.get("description") != want_desc:
+                  bad.append(f"{name}: description {e.get('description')!r} != {want_desc!r}")
+              if e.get("authors") != ["Rennvol", "tasirin1"]:
+                  bad.append(f"{name}: authors {e.get('authors')}")
+              extra = set(e) - {"url", "status", "version", "apiVersion", "name",
+                  "internalName", "authors", "description", "repositoryUrl",
+                  "language", "tvTypes", "fileSize", "fileHash"}
+              if extra:
+                  bad.append(f"{name}: plugins.json extra fields {sorted(extra)}")
               if not os.path.isfile(name):
                   bad.append(f"{name}: MISSING")
                   continue
@@ -152,10 +164,14 @@ jobs:
                       bad.append(f"{name}: manifest pluginClassName {manifest.get('pluginClassName')} != {want_class}")
                   if set(manifest) - {"name", "version", "pluginClassName", "requiresResources"}:
                       bad.append(f"{name}: manifest extra fields {sorted(manifest)}")
+                  if manifest.get("requiresResources") not in (False, None):
+                      bad.append(f"{name}: requiresResources {manifest.get('requiresResources')}")
                   # Dex API gate: minSdk 21, STB is API 23. These names
                   # in the dex string pool mean a too-new API slipped in
                   # (putIfAbsent API 24 is the historical example).
-                  for marker in (b"putIfAbsent", b"java/time/", b"java/util/stream", b"removeIf"):
+                  for marker in (b"putIfAbsent", b"java/time/", b"java/util/stream", b"removeIf",
+                          b"java/util/Base64", b"java/util/Optional", b"java/nio/file/",
+                          b"requireNonNullElse", b"CompletableFuture", b"getOrDefault"):
                       if marker in dex:
                           bad.append(f"{name}: dex references {marker.decode()} (API > 23 risk)")
               except Exception as ex:
@@ -177,6 +193,8 @@ jobs:
                   bad.append(f"repo.json manifestVersion {repo.get('manifestVersion')} != 1")
               if repo.get("pluginLists") != ["https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/plugins.json"]:
                   bad.append(f"repo.json pluginLists wrong: {repo.get('pluginLists')}")
+              if not repo.get("name") or not repo.get("description"):
+                  bad.append("repo.json name/description empty")
           except Exception as ex:
               bad.append(f"repo.json unreadable: {ex}")
           if bad:
@@ -226,11 +244,14 @@ jobs:
           # old publish must never roll builds back to older versions.
           python3 - <<'PY'
           import json, sys
-          old = {e["name"]: e["version"] for e in json.load(open("builds/plugins.json"))}
-          new = {e["name"]: e["version"] for e in json.load(open("staged/plugins.json"))}
-          for name, version in new.items():
-              if version < old.get(name, 0):
-                  sys.exit(f"{name}: staged v{version} older than builds v{old[name]}; refusing rollback")
+          old = {e["name"]: e for e in json.load(open("builds/plugins.json"))}
+          new = {e["name"]: e for e in json.load(open("staged/plugins.json"))}
+          for name, e in new.items():
+              version = e["version"]
+              if version < old.get(name, {}).get("version", 0):
+                  sys.exit(f"{name}: staged v{version} older than builds v{old[name]['version']}; refusing rollback")
+              if version == old.get(name, {}).get("version") and e.get("fileHash") != old[name].get("fileHash"):
+                  sys.exit(f"{name}: same version v{version} but different hash; refusing overwrite")
           print(f"OK: staged {new} not older than builds {old}")
           PY
           cd "$GITHUB_WORKSPACE/builds"
