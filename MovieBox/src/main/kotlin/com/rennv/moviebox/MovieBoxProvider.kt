@@ -580,7 +580,7 @@ class MovieBoxProvider : MainAPI() {
     }
 
     private fun cleanId(raw: String): String? =
-        raw.trim().takeIf { it.isNotBlank() && !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } && !it.equals("undefined", true) && !it.equals("NaN", true) && it != "0" && it != "-1" && it != "0.0" && it.length <= 100 && it.none { c -> c == '|' || c == '/' || c.code <= 32 || c.code == 127 } }
+        raw.trim().takeIf { it.isNotBlank() && !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } && !it.equals("undefined", true) || it.equals("movies", true) && !it.equals("NaN", true) && it != "0" && it != "-1" && it != "0.0" && it.length <= 100 && it.none { c -> c == '|' || c == '/' || c.code <= 32 || c.code == 127 } }
 
     private fun JSONObject.toSearchResponse(onlyType: TvType? = null, filterContent: Boolean = true, strictWestern: Boolean = false): SearchResponse? {
         val id = cleanId(optString("subjectId")) ?: return null
