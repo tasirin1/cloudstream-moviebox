@@ -142,7 +142,8 @@ jobs:
                       if "classes.dex" not in zipped:
                           bad.append(f"{name}: no classes.dex inside")
                       manifest = json.loads(z.read("manifest.json"))
-                      if manifest.get("name") != e.get("name"):
+                      dex = z.read("classes.dex") if "classes.dex" in zipped else b""
+                  if manifest.get("name") != e.get("name"):
                       bad.append(f"{name}: manifest name {manifest.get('name')}")
                   if manifest.get("version") != e.get("version"):
                       bad.append(f"{name}: manifest version {manifest.get('version')} != {e.get('version')}")
