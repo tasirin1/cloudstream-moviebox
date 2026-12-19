@@ -108,7 +108,10 @@ def retry_after(value):
 
 import ipaddress, socket
 def _public(url):
-    parts = urllib.parse.urlsplit(url)
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
     if parts.scheme not in ("http", "https"):
         return False
     try:
@@ -171,6 +174,8 @@ def request(path_q, method="GET", body=None, bootstrap=False):
                     continue
             except urllib.error.HTTPError as e:
                 absorb(e.headers.get("x-user") if e.headers else None)
+                try: e.close()
+                except Exception: pass
                 errors.append(f"{host} HTTP {e.code}")
                 if e.code == 429:
                     wait = retry_after(e.headers.get("Retry-After") if e.headers else None)
@@ -234,8 +239,11 @@ def main():
     # Find a series that actually has dub labels; try several candidates.
     sid = det = dubs = None
     for kw in ("squid game", "stranger things", "money heist", "wednesday"):
-        d = data_of(request("/wefeed-mobile-bff/subject-api/search/v2", "POST",
-            json.dumps({"keyword": kw, "page": 1, "perPage": 20}, separators=(",", ":"))))
+        try:
+            d = data_of(request("/wefeed-mobile-bff/subject-api/search/v2", "POST",
+                json.dumps({"keyword": kw, "page": 1, "perPage": 20}, separators=(",", ":"))))
+        except SystemExit:
+            continue
         for s in subjects_of(d):
             if opt_int(s.get("subjectType"), 1) not in (2, 7) or not s.get("subjectId"):
                 continue

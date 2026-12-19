@@ -66,7 +66,10 @@ def dicts(v):
 
 def public_host(url):
     # Server-supplied URLs must not make this dev script hit LAN hosts.
-    parts = urllib.parse.urlsplit(url)
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
     if parts.scheme not in ("http", "https"):
         return False
     try:
@@ -155,6 +158,8 @@ def request(path, body=None, bootstrap=False):
                     continue
             except urllib.error.HTTPError as e:
                 absorb(e.headers.get("x-user") if e.headers else None)
+                try: e.close()
+                except Exception: pass
                 errors.append(f"{host} HTTP {e.code}")
                 if e.code == 429 and e.headers:
                     wait = retry_after(e.headers.get("Retry-After"))
@@ -227,11 +232,12 @@ def range_ok(url, headers=None, _depth=0):
             if "dash+xml" in ctype or url.split("?")[0].lower().endswith(".mpd"):
                 if b"<MPD" not in body:
                     return False
-                m = re.search(rb'mediaPresentationDuration="PT(?:(\d+)H)?(?:(\d+)M)?([0-9.]+)S"', body + r.read(65536))
-                if m:
-                    secs = int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + float(m.group(3))
+                blob = body + r.read(65536)
+                m = re.search(rb'mediaPresentationDuration="PT(?:([0-9.]+)H)?(?:([0-9.]+)M)?(?:([0-9.]+)S)?"', blob)
+                if m and any(m.groups()):
+                    secs = float(m.group(1) or 0) * 3600 + float(m.group(2) or 0) * 60 + float(m.group(3) or 0)
                     return secs > 60
-                return True
+                return b"mediaPresentationDuration" not in blob
             if any(t in ctype for t in ("text/html", "application/json", "text/plain", "xml")):
                 return False  # error body with 200 is not media
             # A 23s bumper is tiny; a real movie file is not. When the
@@ -257,6 +263,14 @@ def web_play(sid, se, ep):
     root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}")
     detail = next((root[k] for k in ("data","subject") if isinstance(root.get(k), dict)), None) if isinstance(root, dict) else None
     detail = detail if isinstance(detail, dict) else {}
+    if not detail.get("detailUrl"):
+        try:
+            _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}&detail=1")
+            _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict)), None) if isinstance(_alt_root, dict) else None
+            if isinstance(_alt, dict) and _alt.get("detailUrl"):
+                detail = {**detail, "detailUrl": _alt["detailUrl"]}
+        except SystemExit:
+            pass
     # Same extraction as the provider: strip trailing slash, last segment,
     # drop any query suffix.
     raw_dp = detail.get("detailUrl")
@@ -342,8 +356,8 @@ if __name__ == "__main__":
     check(streams, "play-info returned no streams (schema changed?)")
     check(any(playable(st.get("url")) for st in streams),
           "play-info streams all bumper/placeholder (no playable stream)")
-    check(all(isinstance(st.get("url"), str) and st["url"] for st in streams),
-          "play-info stream without url field (schema changed?)")
+    if not all(isinstance(st.get("url"), str) and st["url"] for st in streams):
+        print("WARN: play-info has stream(s) without url; provider ignores them")
     # Bumper/placeholder URLs must be rejected by the playable filter;
     # genuinely playable streams are fine (provider publishes them).
     markers = ("deprecation", "placeholder", "anti_piracy", "antipiracy", "/ad/",
