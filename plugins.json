@@ -1,11 +1,5 @@
 [
     {
-        "name": "NontonWok",
-        "packageName": "com.rennv.nontonwok",
-        "description": "NontonWok (nonton.work) - movies and series, Indonesian content",
-        "version": "1.0.0"
-    },
-    {
         "name": "MovieBooX",
         "packageName": "com.rennv.moviebox",
         "description": "MovieBooX (moviebox.ph) - movies and series, multi audio",
@@ -16,11 +10,5 @@
         "packageName": "com.rennv.movieboxhd",
         "description": "MovieBoxHD (moviebox.ph) - kategori sama web, termasuk India",
         "version": "26.0.0"
-    },
-    {
-        "name": "Dlidix",
-        "packageName": "com.rennv.dlidix",
-        "description": "Dlidix (idlixku.com) - film & series, subtitle, HLS hingga 1080p",
-        "version": "3.0.0"
     }
 ]
