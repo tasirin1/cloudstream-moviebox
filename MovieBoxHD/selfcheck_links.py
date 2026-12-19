@@ -118,7 +118,7 @@ def clean_id(v):
             s = "Infinity" if v > 0 else "-Infinity"
     else:
         s = str(v).strip()
-    if not s or len(s) > 100 or any(c == "|" or ord(c) <= 32 or ord(c) == 127 for c in s):
+    if not s or len(s) > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
         return None
     return s
 
@@ -259,6 +259,8 @@ def playable(url):
     if not (url.lower().startswith("http://") or url.lower().startswith("https://")):
         return False
     authority = url.split("://", 1)[1].split("/")[0].split("?")[0].split("#")[0]
+    if "\\" in authority:
+        return False
     if "@" in authority:
         authority = authority.rsplit("@", 1)[1]
     if authority.startswith("["):
@@ -469,11 +471,18 @@ if __name__ == "__main__":
     _root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}")
     detail = next((_root[k] for k in ("data","subject") if isinstance(_root.get(k), dict)), None) if isinstance(_root, dict) else None
     detail = detail if isinstance(detail, dict) else {}
+    _usable_scanned = [0]
     def _usable_det(o):
-        return any(playable(d.get("downloadUrl")) or
-                   any(playable(r.get("resourceLink")) or playable(r.get("url"))
-                       for r in dicts(d.get("resolutionList")))
-                   for d in dicts((o or {}).get("resourceDetectors")))
+        for d in dicts((o or {}).get("resourceDetectors")):
+            if playable(d.get("downloadUrl")):
+                return True
+            for r in dicts(d.get("resolutionList")):
+                _usable_scanned[0] += 1
+                if _usable_scanned[0] > 20000:
+                    return False
+                if playable(r.get("resourceLink")) or playable(r.get("url")):
+                    return True
+        return False
     def _usable_dubs(o):
         return any(clean_id(d.get("subjectId")) not in (None, str(SID)) for d in dicts((o or {}).get("dubs")))
     if not detail or not detail.get("detailUrl") or not _usable_det(detail) or not _usable_dubs(detail):
@@ -495,6 +504,8 @@ if __name__ == "__main__":
     real = []
     _scanned = 0
     for d in dicts(detail.get("resourceDetectors")):
+        if _scanned > 20000:
+            break
         for r in dicts(d.get("resolutionList")):
             _scanned += 1
             if _scanned > 20000:

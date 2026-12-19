@@ -862,6 +862,9 @@ class MovieBoxHDProvider : MainAPI() {
 
     private fun validHttpUrl(url: String): Boolean {
         if (url.length > 8192 || url.any { it.code <= 32 || it.code == 127 }) return false
+        // OkHttp treats backslash as slash in special schemes: a
+        // backslash in the authority can hide the real (private) host.
+        if (url.substringAfter("://", "").substringBefore("/").contains('\\')) return false
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return false
         var authority = url.substringAfter("://", "").substringBefore("/").substringBefore("?").substringBefore("#")
         if ("@" in authority) authority = authority.substringAfterLast("@")

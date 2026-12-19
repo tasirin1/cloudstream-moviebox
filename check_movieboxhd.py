@@ -158,7 +158,7 @@ def clean_id(v):
         s = json.dumps(v, separators=(",", ":"), ensure_ascii=False)
     else:
         s = java_str(v).strip()
-    if not s or len(s) > 100 or any(c == "|" or ord(c) <= 32 or ord(c) == 127 for c in s):
+    if not s or len(s) > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
         return None
     return s
 
