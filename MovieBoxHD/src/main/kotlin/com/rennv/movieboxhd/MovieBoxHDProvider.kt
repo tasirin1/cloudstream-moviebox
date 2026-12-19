@@ -409,8 +409,8 @@ class MovieBoxHDProvider : MainAPI() {
                 t.startsWith("8k") -> 4320
                 t.startsWith("2k") || t.startsWith("qhd") || t.startsWith("wqhd") -> 1440
                 t.startsWith("fhd") || t.startsWith("fullhd") -> 1080
-                t.startsWith("hd") && !t.startsWith("hdr") -> Regex("(\\d{3,4})p?").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 720
-                t.startsWith("sd") && !t.startsWith("sdr") -> Regex("(\\d{3,4})p?").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 480
+                t.startsWith("hd") && !t.startsWith("hdr") -> Regex("^(?:hd|sd)(\\d{3,4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 720
+                t.startsWith("sd") && !t.startsWith("sdr") -> Regex("^(?:hd|sd)(\\d{3,4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 480
                 else -> Regex("(\\d{3,4})(?:[pi]|hd|fhd|uhd)").find(t)?.groupValues?.get(1)?.toIntOrNull()
                     ?: t.split("x").mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 }?.minOrNull()
                     ?: t.toIntOrNull()
@@ -1364,11 +1364,11 @@ class MovieBoxHDProvider : MainAPI() {
                 // the same URL once per resolution only fakes quality choices.
                 val quality = qualityOf(stream.optString("resolutions"))
                 // series H5 CDN needs movie-box.co Referer; api6 mobile CDN rejects it
-                val webCookieKey = stream.optString("signCookie").takeIf { it.isNotBlank() && it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } } ?: ""
+                val webCookieKey = stream.optString("signCookie").takeIf { it.isNotBlank() && !it.equals("null", true) && it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } } ?: ""
                 if (if (webCookieKey.isNotBlank()) seenSignedLinks.add(link to webCookieKey) else link !in seenSignedUrls && seenLinks.add(link)) {
                     if (webCookieKey.isNotBlank()) seenSignedUrls += link
                     webCount++
-                    val webCookie = stream.optString("signCookie").takeIf { it.isNotBlank() && it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } }
+                    val webCookie = stream.optString("signCookie").takeIf { it.isNotBlank() && !it.equals("null", true) && it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } }
                     val webHeaders = if (webCookie != null) mapOf("Referer" to "$WEB_HOST/", "Cookie" to webCookie) else mapOf("Referer" to "$WEB_HOST/")
                     callback(newVideoLink(link, quality, webHeaders, dubTag(id)))
                     found = true
