@@ -519,7 +519,7 @@ class MovieBoxHDProvider : MainAPI() {
     private val westernRegexes = westernCountries.map { Regex("\\b" + Regex.escape(it) + "\\b") }
     private val yearRegex = Regex("\\b(19|20)\\d{2}\\b")
     private val indiaRegex = Regex(
-        "\\b(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)\\b"
+        "(?<![a-z0-9])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri[ _-]lanka|sri[ _-]lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![a-z0-9])"
     )
 
     private fun JSONObject.allowedContent(strictWestern: Boolean = false): Boolean {
@@ -532,7 +532,7 @@ class MovieBoxHDProvider : MainAPI() {
         if (indiaRegex.containsMatchIn(hay)) return false
         if (strictWestern && country.isBlank()) return false
         if (country.isBlank()) return true // keep unknowns, only block india signals above
-        if (strictWestern) return westernRegexes.any { it.containsMatchIn(country) }
+        if (strictWestern) return westernRegexes.any { it.containsMatchIn(country.replace("-", " ").replace("_", " ")) }
         return true
     }
 
@@ -663,7 +663,7 @@ class MovieBoxHDProvider : MainAPI() {
         root.optJSONObject("subject")?.let { subj ->
             if (subj !== data) {
                 val ks = subj.keys()
-                while (ks.hasNext()) { val k = ks.next(); if (!data.has(k)) data.put(k, subj.opt(k)) }
+                while (ks.hasNext()) { val k = ks.next(); if (!data.has(k) || data.optString(k).isBlank() || data.optString(k) in listOf("{}", "[]", "0")) data.put(k, subj.opt(k)) }
             }
         }
         val titleRaw = data.optString("title").trim().ifBlank { data.optString("name").trim() }.take(1000)
@@ -731,14 +731,16 @@ class MovieBoxHDProvider : MainAPI() {
             }
         val subjectIds = mutableListOf(id)
         val dubNames = mutableMapOf<String, String>()
+        val originalSids = mutableSetOf<String>()
         data.optJSONArray("dubs")?.objects()?.forEach { dub ->
             val dsid = cleanId(dub.optString("subjectId")) ?: return@forEach
             if (dsid !in subjectIds && subjectIds.size < 8) subjectIds += dsid
             if (dsid !in subjectIds) return@forEach
             if (dub.optBoolean("original")) {
+                originalSids += dsid
                 dubNames[dsid] = dub.optString("lanName").trim().take(100)
-                    .takeIf { it.isNotBlank() } ?: dubNames[dsid] ?: "Original"
-            } else if (dsid !in dubNames || dubNames[dsid] == "Original") {
+                    .takeIf { it.isNotBlank() } ?: "Original"
+            } else if (dsid !in originalSids && (dsid !in dubNames || dubNames[dsid] == "Original")) {
                 dub.optString("lanName").trim().take(100).takeIf { it.isNotBlank() }?.let { dubNames[dsid] = it }
             }
         }
@@ -1096,7 +1098,7 @@ class MovieBoxHDProvider : MainAPI() {
         val labels = host.split(".")
         if (labels.any { it.length > 63 }) return false
         if (labels.any { it.isBlank() || it.startsWith("-") || it.endsWith("-") ||
-                it.any { c -> !c.isLetterOrDigit() && c != '-' } }) return false
+                it.any { c -> (!c.isLetterOrDigit() && c != '-') || (c.isDigit() && c !in '0'..'9') } }) return false
         if (labels.any { it.lowercase(Locale.ROOT).startsWith("0x") }) return false
         if (labels.all { it.all { c -> c.isDigit() } }) {
             if (labels.any { it.length > 1 && it.startsWith("0") }) return false
@@ -1151,7 +1153,7 @@ class MovieBoxHDProvider : MainAPI() {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
             val streams = ((play.optJSONArray("streams")?.objects() ?: emptyList()) +
                 (play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()))
-                .groupBy { listOf(it.optString("id"), it.optString("url"), it.optString("signCookie")) }
+                .groupBy { listOf(it.optString("url"), it.optString("signCookie")) }
                 .values.map { group -> group.maxBy { st ->
                     st.optString("resolutions").trim().take(200).split(",")
                         .mapNotNull { it.trim().toIntOrNull()?.takeIf { q -> q in 1..4320 } }.maxOrNull() ?: 0
@@ -1239,7 +1241,8 @@ class MovieBoxHDProvider : MainAPI() {
                         val detSeen = mutableSetOf<String>()
                         listOf(cur, alt).forEach { src ->
                             src.optJSONArray("resourceDetectors")?.objects()?.forEach {
-                                if (detSeen.add(it.toString())) mergedDet.put(it)
+                                val canon = it.keys().asSequence().sorted().joinToString("|") { k -> "$k=${it.opt(k)}" }
+                                if (detSeen.add(canon)) mergedDet.put(it)
                             }
                         }
                         if (mergedDet.length() > 0) cur.put("resourceDetectors", mergedDet)
@@ -1268,15 +1271,17 @@ class MovieBoxHDProvider : MainAPI() {
         }
         // Dub labels first: webPlay/detector links below use them too.
         val resourceSids = linkedSetOf(id)
+        val originalResourceSids = mutableSetOf<String>()
         detail?.optJSONArray("dubs")?.objects()?.forEach { dub ->
             val sid = cleanId(dub.optString("subjectId")) ?: return@forEach
             if (sid !in resourceSids && resourceSids.size < 8)
                 resourceSids += sid
             if (sid in resourceSids) {
                 if (dub.optBoolean("original")) {
+                    originalResourceSids += sid
                     dubLabels[sid] = dub.optString("lanName").trim().take(100)
-                        .takeIf { it.isNotBlank() } ?: dubLabels[sid] ?: "Original"
-                } else if (sid !in dubLabels || dubLabels[sid] == "Original") {
+                        .takeIf { it.isNotBlank() } ?: "Original"
+                } else if (sid !in originalResourceSids && (sid !in dubLabels || dubLabels[sid] == "Original")) {
                     dub.optString("lanName").trim().take(100).takeIf { it.isNotBlank() }?.let { dubLabels[sid] = it }
                 }
             }

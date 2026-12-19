@@ -412,7 +412,7 @@ def data_of(root, allow_subject=True):
         _keys = ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons")
         for key in ("data", "subject"):
             val = root.get(key)
-            if isinstance(val, dict) and any(k in val and ktrim(java_str(val[k])) not in ("", "{}", "[]") for k in _keys):
+            if isinstance(val, dict) and any(k in val and ktrim(java_str(val[k])) not in ("", "{}", "[]", "0", '[""]') for k in _keys):
                 return val
         for key in ("data", "subject"):
             val = root.get(key)
@@ -471,7 +471,7 @@ def main():
             if "deadline" in str(e):
                 raise
             continue
-        _india = __import__("re").compile(r"(?<![A-Za-z0-9_])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9_])")
+        _india = __import__("re").compile(r"(?<![A-Za-z0-9])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9])")
         def _allowed(x):
             _raw = take16(ktrim(java_str(x.get("title"))), 20000)
             if not ktrim(_raw):
@@ -620,7 +620,7 @@ def main():
     except Exception as e:
         raise SystemExit(f"FAIL: recommend endpoint: {type(e).__name__}: {e}")
     import re as _re
-    india = _re.compile(r"(?<![A-Za-z0-9_])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9_])")
+    india = _re.compile(r"(?<![A-Za-z0-9])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9])")
     def _s(v):
         return java_str(v)
     _by = {}
@@ -632,7 +632,7 @@ def main():
             _by[_k] = dict(_i)
         else:
             for _f in ("name","countryName","genre","cover","tag","subjectType"):
-                if not ktrim(_s(_by[_k].get(_f))) and ktrim(_s(_i.get(_f))):
+                if (not ktrim(_s(_by[_k].get(_f))) or _s(_by[_k].get(_f)) in ("0", '{"url":""}')) and ktrim(_s(_i.get(_f))):
                     _by[_k][_f] = _i.get(_f)
     items = list(_by.values())
     usable = [i for i in items if clean_id(i.get("id"))

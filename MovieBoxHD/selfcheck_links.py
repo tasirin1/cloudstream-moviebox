@@ -620,7 +620,7 @@ def range_ok(url, headers=None, _depth=0):
 
 def web_play(sid, se, ep):
     root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}")
-    detail = next((root[k] for k in ("data","subject") if isinstance(root.get(k), dict) and any(_kk in root[k] and ktrim(java_str(root[k][_kk])) not in ("", "{}", "[]") for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(root, dict) else None
+    detail = next((root[k] for k in ("data","subject") if isinstance(root.get(k), dict) and any(_kk in root[k] and ktrim(java_str(root[k][_kk])) not in ("", "{}", "[]", "0", '[""]') for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(root, dict) else None
     detail = detail if isinstance(detail, dict) else {}
     def _dp(o):
         v = (o or {}).get("detailUrl")
@@ -630,7 +630,7 @@ def web_play(sid, se, ep):
     if not _dp(detail):
         try:
             _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}&detail=1")
-            _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict) and any(_kk in _alt_root[k] and ktrim(java_str(_alt_root[k][_kk])) not in ("", "{}", "[]") for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(_alt_root, dict) else None
+            _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict) and any(_kk in _alt_root[k] and ktrim(java_str(_alt_root[k][_kk])) not in ("", "{}", "[]", "0", '[""]') for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(_alt_root, dict) else None
             if isinstance(_alt, dict) and _dp(_alt):
                 detail = {**detail, "detailUrl": _alt["detailUrl"]}
         except SystemExit:
@@ -670,7 +670,7 @@ if __name__ == "__main__":
     if not token[0]:
         print("WARN: no guest token from bootstrap; provider continues tokenless")
     _root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}")
-    detail = next((_root[k] for k in ("data","subject") if isinstance(_root.get(k), dict) and any(_kk in _root[k] and ktrim(java_str(_root[k][_kk])) not in ("", "{}", "[]") for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(_root, dict) else None
+    detail = next((_root[k] for k in ("data","subject") if isinstance(_root.get(k), dict) and any(_kk in _root[k] and ktrim(java_str(_root[k][_kk])) not in ("", "{}", "[]", "0", '[""]') for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(_root, dict) else None
     detail = detail if isinstance(detail, dict) else {}
     def _usable_det(o):
         _usable_scanned = [0]
@@ -691,9 +691,9 @@ if __name__ == "__main__":
             _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}&detail=1")
         except SystemExit:
             _alt_root = {}
-        _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict) and any(_kk in _alt_root[k] and ktrim(java_str(_alt_root[k][_kk])) not in ("", "{}", "[]") for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(_alt_root, dict) else None
+        _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict) and any(_kk in _alt_root[k] and ktrim(java_str(_alt_root[k][_kk])) not in ("", "{}", "[]", "0", '[""]') for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(_alt_root, dict) else None
         if isinstance(_alt, dict):
-            if not detail.get("detailUrl") and _alt.get("detailUrl"):
+            if _alt.get("detailUrl"):
                 detail["detailUrl"] = _alt["detailUrl"]
             _seen_det = set(); detail["resourceDetectors"] = [d for d in dicts(detail.get("resourceDetectors")) + dicts(_alt.get("resourceDetectors")) if not (json.dumps(d, sort_keys=True) in _seen_det or _seen_det.add(json.dumps(d, sort_keys=True)))]
             detail["dubs"] = dicts(detail.get("dubs")) + dicts(_alt.get("dubs"))
@@ -735,7 +735,7 @@ if __name__ == "__main__":
         # Provider only gets healthier if Referer stops being rejected.
         print("WARN: Referer no longer rejected; provider header policy can be revisited")
     _play_root = request(f"/wefeed-mobile-bff/subject-api/play-info?subjectId={SID}&se=0&ep=0")
-    play = next((_play_root[k] for k in ("data","subject") if isinstance(_play_root.get(k), dict) and any(_kk in _play_root[k] and ktrim(java_str(_play_root[k][_kk])) not in ("", "{}", "[]") for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(_play_root, dict) else None
+    play = next((_play_root[k] for k in ("data","subject") if isinstance(_play_root.get(k), dict) and any(_kk in _play_root[k] and ktrim(java_str(_play_root[k][_kk])) not in ("", "{}", "[]", "0", '[""]') for _kk in ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons"))), None) if isinstance(_play_root, dict) else None
     play = play if isinstance(play, dict) else {}
     streams = dicts(play.get("streams"))
     nested = dicts((play.get("data") or {}).get("streams")) if isinstance(play.get("data"), dict) else []
@@ -782,6 +782,6 @@ if __name__ == "__main__":
     except Exception as e:
         raise SystemExit(f"FAIL: series H5 webPlay: {type(e).__name__}: {e}")
     check(web_streams, "series H5 returned no playable stream")
-    check(any(range_ok(st["url"], {"Referer": f"{WEB}/"}) for st in web_streams),
+    check(any(range_ok(st["url"], {"Referer": f"{WEB}/", **({"Cookie": java_str(st.get("signCookie"))} if java_str(st.get("signCookie")).strip() else {})}) for st in web_streams),
           "series stream not streamable with Referer")
     print(f"OK: {len(real)} movie links, series H5 streamable, {bumper_note}")
