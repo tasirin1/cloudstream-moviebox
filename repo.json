@@ -1,8 +1,8 @@
 {
-  "name": "Rennvol MovieBox Repo",
-  "description": "MovieBox, MovieBoxHD & Dlidix (idlixku.com)",
+  "name": "Tasirin MovieBox Repo",
+  "description": "MovieBox & MovieBoxHD - fork of Rennvol/cloudstream-moviebox, minSdk 21 for STB",
   "manifestVersion": 1,
   "pluginLists": [
-    "https://raw.githubusercontent.com/Rennvol/cloudstream-moviebox/builds/plugins.json"
+    "https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/plugins.json"
   ]
 }
