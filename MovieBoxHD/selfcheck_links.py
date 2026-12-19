@@ -520,7 +520,7 @@ def playable(url):
                (octets[0] == 192 and octets[1] == 168) or (octets[0] == 169 and octets[1] == 254) or \
                (octets[0] == 100 and 64 <= octets[1] <= 127) or (octets[0] == 198 and octets[1] in (18, 19)) or (octets[0] == 192 and octets[1] == 0) or (octets[0] == 192 and octets[1] == 2) or (octets[0] == 198 and octets[1] == 51) or (octets[0] == 203 and octets[1] == 113) or octets[0] >= 224:
                 return False
-    u = url.lower()
+    u = url.lower().replace("\\", "/")
     return not any(m in u for m in (
         "deprecation", "placeholder", "anti_piracy", "antipiracy", "/ad/",
         "macdn.aoneroom.com/other/"))
@@ -734,7 +734,7 @@ if __name__ == "__main__":
     markers = ("deprecation", "placeholder", "anti_piracy", "antipiracy", "/ad/",
                "macdn.aoneroom.com/other/")
     bad = [st for st in streams
-           if any(m in str(st.get("url") or "").lower() for m in markers)
+           if any(m in str(st.get("url") or "").lower().replace("\\", "/") for m in markers)
            and playable(st.get("url"))]
     check(not bad, f"{len(bad)} bumper stream(s) pass playable filter")
     bumper_note = f"bumper filtered ({len(streams)} streams)"

@@ -129,7 +129,10 @@ def opt_int(v, default=0):
         if "_" in v:
             return default
         try:
-            n = int(v.strip(''.join(chr(c) for c in range(33))), 10)
+            _t = v.strip(''.join(chr(c) for c in range(33)))
+            if any(c.isspace() for c in _t):
+                raise ValueError
+            n = int(_t, 10)
             if -2**63 <= n < 2**63:
                 return ((n + 2**31) % 2**32) - 2**31
         except ValueError:
