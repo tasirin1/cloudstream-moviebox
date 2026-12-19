@@ -100,8 +100,24 @@ def opt_bool(v):
         return v.lower() == "true"
     return False
 
+
+def json_depth_ok(raw):
+    depth = 0; in_str = False; esc = False
+    text = raw.decode("utf-8", "ignore") if isinstance(raw, bytes) else str(raw)
+    for ch in text:
+        if in_str:
+            if esc: esc = False
+            elif ch == "\\": esc = True
+            elif ch == '"': in_str = False
+        elif ch == '"': in_str = True
+        elif ch in "{[":
+            depth += 1
+            if depth > 100: return False
+        elif ch in "}]": depth -= 1
+    return True
+
 def dicts(v):
-    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+    return [x for x in v[:10000] if isinstance(x, dict)] if isinstance(v, list) else []
 
 def retry_after(value):
     if not value:
@@ -174,9 +190,12 @@ def request(path_q, method="GET", body=None, bootstrap=False):
             try:
                 with _OPENER.open(req, timeout=20) as r:
                     absorb(r.headers.get("x-user"))
+                    if r.status != 200:
+                        errors.append(f"{host} HTTP {r.status}")
+                        continue
                     _raw = r.read(8_388_609)
-                    if len(_raw) > 8_388_608:
-                        errors.append(f"{host} body too large")
+                    if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
+                        errors.append(f"{host} body too large/deep")
                         continue
                     root = json.loads(_raw)
                     if isinstance(root, dict):
@@ -270,10 +289,10 @@ def main():
                 continue
             if str(cand.get("subjectId") or "") != str(s["subjectId"]):
                 continue
-            if not dicts(cand.get("dubs")):
+            if not any(str(d.get("subjectId") or "").strip() for d in dicts(cand.get("dubs"))):
                 try:
                     _alt = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(s['subjectId']))}&detail=1"))
-                    if dicts(_alt.get("dubs")):
+                    if any(str(d.get("subjectId") or "").strip() for d in dicts(_alt.get("dubs"))):
                         cand = {**cand, "dubs": _alt["dubs"]}
                 except SystemExit:
                     pass
@@ -348,8 +367,10 @@ def main():
     check_deadline("recommend")
     try:
         with _OPENER.open(req, timeout=20) as resp:
+            if resp.status != 200:
+                raise SystemExit(f"FAIL: recommend HTTP {resp.status}")
             _raw = resp.read(8_388_609)
-            root = json.loads(_raw) if len(_raw) <= 8_388_608 else {}
+            root = json.loads(_raw) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
         _data = root.get("data") if isinstance(root, dict) else None
         items = dicts(_data.get("movieItems")) if isinstance(_data, dict) else []
     except Exception as e:

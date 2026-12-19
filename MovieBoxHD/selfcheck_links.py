@@ -72,8 +72,24 @@ def absorb(x_user):
     if isinstance(t, str) and t and len(t) <= 4096 and all(33 <= ord(c) <= 126 for c in t):
         token[0] = t
 
+
+def json_depth_ok(raw):
+    depth = 0; in_str = False; esc = False
+    text = raw.decode("utf-8", "ignore") if isinstance(raw, bytes) else str(raw)
+    for ch in text:
+        if in_str:
+            if esc: esc = False
+            elif ch == "\\": esc = True
+            elif ch == '"': in_str = False
+        elif ch == '"': in_str = True
+        elif ch in "{[":
+            depth += 1
+            if depth > 100: return False
+        elif ch in "}]": depth -= 1
+    return True
+
 def dicts(v):
-    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+    return [x for x in v[:10000] if isinstance(x, dict)] if isinstance(v, list) else []
 
 def public_host(url):
     # Server-supplied URLs must not make this dev script hit LAN hosts.
@@ -158,9 +174,12 @@ def request(path, body=None, bootstrap=False):
             try:
                 with _OPENER.open(urllib.request.Request(url, data=b, headers=headers), timeout=30) as r:
                     absorb(r.headers.get("x-user"))
+                    if r.status != 200:
+                        errors.append(f"{host} HTTP {r.status}")
+                        continue
                     _raw = r.read(8_388_609)
-                    if len(_raw) > 8_388_608:
-                        errors.append(f"{host} body too large")
+                    if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
+                        errors.append(f"{host} body too large/deep")
                         continue
                     root = json.loads(_raw)
                     if isinstance(root, dict):
@@ -238,11 +257,18 @@ def playable(url):
                 return False
             if "::" not in low6 and len(groups) != 8:
                 return False
+            mapped = low6.startswith("::ffff:") or low6.startswith("0:0:0:0:0:ffff:") or \
+                (low6.startswith("::") and len(groups) == 2)
+            if mapped and len(groups) >= 2:
+                hi = int(groups[-2], 16); o1, o2 = hi >> 8, hi & 255
+                if o1 in (0, 10, 127) or (o1 == 172 and 16 <= o2 <= 31) or \
+                   (o1 == 192 and o2 == 168) or (o1 == 169 and o2 == 254):
+                    return False
         rest = authority[close + 1:]
         if rest and (not rest.startswith(":") or not rest[1:].isdigit() or int(rest[1:]) > 65535):
             return False
     else:
-        host = authority.split(":")[0].rstrip(".") if authority.split(":")[0].endswith(".") else authority.split(":")[0]
+        host = authority.split(":")[0][:-1] if authority.split(":")[0].endswith(".") else authority.split(":")[0]
         if ":" in authority and (not authority.split(":", 1)[1].isdigit() or int(authority.split(":", 1)[1]) > 65535):
             return False
         if not host or "." not in host:
@@ -357,8 +383,10 @@ def web_play(sid, se, ep):
     url = f"{WEB}/wefeed-h5api-bff/subject/play?{q}"
     check_deadline("web_play")
     with _OPENER.open(urllib.request.Request(url, headers=headers), timeout=30) as resp:
+        if resp.status != 200:
+            return {}
         _raw = resp.read(8_388_609)
-        root = json.loads(_raw) if len(_raw) <= 8_388_608 else {}
+        root = json.loads(_raw) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
     return root if isinstance(root, dict) else {}
 
 
@@ -375,16 +403,26 @@ if __name__ == "__main__":
     _root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}")
     detail = next((_root[k] for k in ("data","subject") if isinstance(_root.get(k), dict)), None) if isinstance(_root, dict) else None
     detail = detail if isinstance(detail, dict) else {}
-    if not detail or not detail.get("detailUrl") or not dicts(detail.get("resourceDetectors")):
+    def _usable_det(o):
+        return any(playable(d.get("downloadUrl")) or
+                   any(playable(r.get("resourceLink")) or playable(r.get("url"))
+                       for r in dicts(d.get("resolutionList")))
+                   for d in dicts((o or {}).get("resourceDetectors")))
+    def _usable_dubs(o):
+        return any(str(d.get("subjectId") or "").strip() for d in dicts((o or {}).get("dubs")))
+    if not detail or not detail.get("detailUrl") or not _usable_det(detail) or not _usable_dubs(detail):
         try:
             _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}&detail=1")
         except SystemExit:
             _alt_root = {}
         _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict)), None) if isinstance(_alt_root, dict) else None
         if isinstance(_alt, dict):
-            for _k in ("detailUrl", "resourceDetectors", "dubs"):
-                if not detail.get(_k) and _alt.get(_k):
-                    detail[_k] = _alt[_k]
+            if not detail.get("detailUrl") and _alt.get("detailUrl"):
+                detail["detailUrl"] = _alt["detailUrl"]
+            if not _usable_det(detail) and _usable_det(_alt):
+                detail["resourceDetectors"] = _alt["resourceDetectors"]
+            if not _usable_dubs(detail) and _usable_dubs(_alt):
+                detail["dubs"] = _alt["dubs"]
     check(detail, f"detail empty for SID {SID} (content rotated?)")
     # Same sources as provider detector path: resourceLink, url, and
     # downloadUrl (movie only, which SID is).

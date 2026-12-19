@@ -340,6 +340,7 @@ class MovieBoxHDProvider : MainAPI() {
     }
 
     private fun absorbToken(xUser: String, gen: Int) {
+        if (!jsonDepthOk(xUser)) return
         try {
             // Reject poison tokens (control chars / absurd length would
             // make OkHttp refuse every later Authorization header).
@@ -354,6 +355,7 @@ class MovieBoxHDProvider : MainAPI() {
                 }
             }
         } catch (_: Exception) {
+        } catch (_: StackOverflowError) {
         }
     }
 
@@ -454,14 +456,21 @@ class MovieBoxHDProvider : MainAPI() {
     private fun subjectsOf(node: JSONObject?): List<JSONObject> {
         node ?: return emptyList()
         val out = mutableListOf<JSONObject>()
-        node.optJSONArray("subjectList")?.let { arr -> out += arr.objects() }
-        node.optJSONArray("subjects")?.let { arr -> out += arr.objects() }
-        node.optJSONArray("items")?.let { arr -> out += arr.objects() }
-        node.optJSONArray("results")?.objects()?.forEach { r ->
-            r.optJSONArray("subjects")?.let { arr -> out += arr.objects() }
+        fun addAll(arr: JSONArray?) {
+            if (arr == null || out.size >= 5000) return
+            for (o in arr.objects()) {
+                if (out.size >= 5000) break
+                out += o
+            }
+        }
+        addAll(node.optJSONArray("subjectList"))
+        addAll(node.optJSONArray("subjects"))
+        addAll(node.optJSONArray("items"))
+        if (out.size < 5000) node.optJSONArray("results")?.objects()?.forEach { r ->
+            addAll(r.optJSONArray("subjects"))
         }
         // Raw on purpose: hasNext needs the true page size before dedup.
-        return out.take(5000)
+        return out
     }
 
     private fun JSONArray.objects(): List<JSONObject> =
@@ -611,7 +620,7 @@ class MovieBoxHDProvider : MainAPI() {
         val plot = data.optString("description")
         val releaseDate = data.optString("releaseDate")
         val year = releaseDate.take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
-        val tags = data.optString("genre").split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        val tags = data.optString("genre").take(1000).split(",").map { it.trim().take(50) }.filter { it.isNotEmpty() }.take(20)
         val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) }
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7)
         val score = data.optString("imdbRatingValue").toDoubleOrNull()
@@ -641,9 +650,11 @@ class MovieBoxHDProvider : MainAPI() {
         // Series: seasons come from season-info, one call per dub (language variant).
         // Cap dub variants too: total episodes are bounded below, but
         // each dub is also a season-info request.
-        if ((data.optJSONArray("dubs")?.length() ?: 0) == 0) {
+        if (data.optJSONArray("dubs")?.objects()?.none { it.optString("subjectId").isNotBlank() } != false) {
             dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")
-                ?.optJSONArray("dubs")?.let { if (it.length() > 0) data.put("dubs", it) }
+                ?.optJSONArray("dubs")?.let {
+                    if (it.objects().any { d -> d.optString("subjectId").isNotBlank() }) data.put("dubs", it)
+                }
         }
         val subjectIds = mutableListOf(id)
         val dubNames = mutableMapOf<String, String>()
@@ -838,6 +849,17 @@ class MovieBoxHDProvider : MainAPI() {
                 val groups = low6.split(":").filter { it.isNotEmpty() }
                 if (groups.size > 8 || groups.any { it.length > 4 }) return false
                 if (!low6.contains("::") && groups.size != 8) return false
+                val mapped = (low6.startsWith("::ffff:") || low6.startsWith("0:0:0:0:0:ffff:") ||
+                    (low6.startsWith("::") && groups.size == 2))
+                if (mapped && groups.size >= 2) {
+                    val hi = groups[groups.size - 2].toIntOrNull(16)
+                    val lo = groups[groups.size - 1].toIntOrNull(16)
+                    if (hi != null && lo != null) {
+                        val o1 = hi shr 8; val o2 = hi and 255
+                        if (o1 in listOf(0, 10, 127) || (o1 == 172 && o2 in 16..31) ||
+                            (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254)) return false
+                    }
+                }
             }
             val rest = authority.substring(close + 1)
             if (rest.isNotEmpty() && (!rest.startsWith(":") || rest.drop(1).any { !it.isDigit() } ||
@@ -894,16 +916,17 @@ class MovieBoxHDProvider : MainAPI() {
         fun dubTag(sid: String) = dubLabels[sid]?.let { " ($it)" } ?: ""
 
         var captionBudget = 60
+        val captionSeenAll = mutableSetOf<String>()
         suspend fun collectFromPlayInfo(sid: String, se: Int, ep: Int) {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
             val streams = play.optJSONArray("streams")?.objects()
                 ?.takeIf { list -> list.any { isPlayableUrl(it.optString("url")) } }
                 ?: play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()
-            val captionSeen = mutableSetOf<String>()
             var streamCount = 0
             streams.forEach { stream ->
                 if (streamCount >= 30 && captionBudget <= 0) return@forEach
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) }
+                var sentFresh = false
                 if (link != null) {
                     val quality = stream.optString("resolutions")
                         .split(",").mapNotNull { it.trim().toIntOrNull() }.maxOrNull() ?: 0
@@ -911,13 +934,14 @@ class MovieBoxHDProvider : MainAPI() {
                     val fresh = streamCount < 30 && (if (cookie.isNotBlank()) seenSignedLinks.add(link)
                         else seenLinks.add(link))
                     if (fresh) {
+                        sentFresh = true
                         streamCount++
                         callback(newSignedStream(link, quality, cookie, dubTag(sid)))
                         found = true
                     }
                 }
                 val streamId = stream.optString("id")
-                if (link != null && streamId.isNotBlank() && captionBudget > 0 && captionSeen.add(streamId)) {
+                if (sentFresh && streamId.isNotBlank() && captionBudget > 0 && captionSeenAll.add(streamId)) {
                     captionBudget--
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
@@ -934,9 +958,16 @@ class MovieBoxHDProvider : MainAPI() {
 
         // 1. Movies (and some series) expose ready-made files here.
         var detail = dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
+        fun usableDetectors(o: JSONObject?) = o?.optJSONArray("resourceDetectors")?.objects()?.any { d ->
+            isPlayableUrl(d.optString("downloadUrl")) ||
+                d.optJSONArray("resolutionList")?.objects()?.any {
+                    isPlayableUrl(it.optString("resourceLink")) || isPlayableUrl(it.optString("url"))
+                } == true
+        } == true
+        fun usableDubs(o: JSONObject?) =
+            o?.optJSONArray("dubs")?.objects()?.any { it.optString("subjectId").isNotBlank() } == true
         if (detail == null || detail.optString("detailUrl").isBlank() ||
-            (detail.optJSONArray("resourceDetectors")?.length() ?: 0) == 0 ||
-            (detail.optJSONArray("dubs")?.length() ?: 0) == 0) {
+            !usableDetectors(detail) || !usableDubs(detail)) {
             // Merge, don't replace: keep whichever fields the first
             // response already had (detectors or detailUrl).
             dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")
@@ -946,11 +977,9 @@ class MovieBoxHDProvider : MainAPI() {
                         if (cur.optString("detailUrl").isBlank() &&
                             alt.optString("detailUrl").isNotBlank())
                             cur.put("detailUrl", alt.optString("detailUrl"))
-                        if ((cur.optJSONArray("resourceDetectors")?.length() ?: 0) == 0 &&
-                            (alt.optJSONArray("resourceDetectors")?.length() ?: 0) > 0)
+                        if (!usableDetectors(cur) && usableDetectors(alt))
                             cur.put("resourceDetectors", alt.optJSONArray("resourceDetectors"))
-                        if ((cur.optJSONArray("dubs")?.length() ?: 0) == 0 &&
-                            (alt.optJSONArray("dubs")?.length() ?: 0) > 0)
+                        if (!usableDubs(cur) && usableDubs(alt))
                             cur.put("dubs", alt.optJSONArray("dubs"))
                         cur
                     }
