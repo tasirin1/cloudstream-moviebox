@@ -806,7 +806,7 @@ class MovieBoxHDProvider : MainAPI() {
             pageItems.forEach { item ->
                 // Same decode as the fallback episode list: field may be
                 // ep or episode, plain or se*100+ep / se*10000+ep.
-                val rawEp = item.optInt("episode", item.optInt("ep", 0))
+                val rawEp = (item.optInt("episode", 0).takeIf { it > 0 } ?: item.optInt("ep", 0))
                 val itemSe = item.optInt("se", 0)
                 val (se, ep) = when {
                     itemSe > 0 && rawEp >= 10000 && rawEp / 10000 == itemSe && rawEp % 10000 != 0 ->
@@ -869,7 +869,7 @@ class MovieBoxHDProvider : MainAPI() {
             }
         }
         fun decodeEp(item: JSONObject): Pair<Int, Int>? {
-            val rawEp = item.optInt("episode", item.optInt("ep", 0))
+            val rawEp = (item.optInt("episode", 0).takeIf { it > 0 } ?: item.optInt("ep", 0))
             if (rawEp <= 0) return null
             val itemSe = item.optInt("se", 0)
             val se: Int; val ep: Int
@@ -1270,7 +1270,7 @@ class MovieBoxHDProvider : MainAPI() {
                 if (episode == 0 && isPlayableUrl(d.optString("downloadUrl"))) return true
                 for (res in d.optJSONArray("resolutionList")?.objects() ?: emptyList()) {
                     if (++scanned > 20000) return false
-                    val resEp = res.optInt("episode", res.optInt("ep", 0))
+                    val resEp = (res.optInt("episode", 0).takeIf { it > 0 } ?: res.optInt("ep", 0))
                     val resSe = res.optInt("se", 0)
                     val wanted = listOf(episode, season * 100 + episode, season * 10000 + episode)
                     if ((episode == 0 || resEp == 0 || resEp in wanted) &&
@@ -1383,7 +1383,7 @@ class MovieBoxHDProvider : MainAPI() {
             if (detectorLinks >= 2500 || detectorScanned >= 20000) return@detectorScan
             detector.optJSONArray("resolutionList")?.objects()?.forEach { res ->
                 if (detectorLinks >= 2500 || ++detectorScanned > 20000) return@detectorScan
-                val resEpisode = res.optInt("episode", res.optInt("ep", 0))
+                val resEpisode = (res.optInt("episode", 0).takeIf { it > 0 } ?: res.optInt("ep", 0))
                 val resSeason = res.optInt("se", 0)
                 // Episode may be plain (5), season*100+ep (205) or
                 // season*10000+ep (20005); 0 means unknown.
@@ -1424,7 +1424,7 @@ class MovieBoxHDProvider : MainAPI() {
             // Never fall back to the whole list: that plays the wrong episode.
             val chosen = if (episode == 0) list
                 else list.filter {
-                    val e = it.optInt("episode", it.optInt("ep", 0))
+                    val e = (it.optInt("episode", 0).takeIf { it > 0 } ?: it.optInt("ep", 0))
                     val itemSe = it.optInt("se", 0)
                     (e == 0 || e in wanted) && (itemSe == 0 || itemSe == season)
                 }
