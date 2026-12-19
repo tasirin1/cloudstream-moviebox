@@ -662,10 +662,11 @@ class MovieBoxHDProvider : MainAPI() {
                         arr?.objects()?.forEach { d ->
                             val ds = cleanId(d.optString("subjectId")) ?: return@forEach
                             val cur = bySid[ds]
-                            val better = cur == null ||
-                                (cur.optString("lanName").isBlank() && d.optString("lanName").isNotBlank()) ||
-                                (!cur.optBoolean("original") && d.optBoolean("original"))
-                            if (better) bySid[ds] = d
+                            bySid[ds] = if (cur == null) d else JSONObject(cur.toString()).apply {
+                                if (optString("lanName").isBlank() && d.optString("lanName").isNotBlank())
+                                    put("lanName", d.optString("lanName"))
+                                if (d.optBoolean("original")) put("original", true)
+                            }
                         }
                     }
                     if (bySid.isNotEmpty()) {
@@ -729,6 +730,7 @@ class MovieBoxHDProvider : MainAPI() {
 
         val episodes = mutableListOf<Episode>()
         val seen = mutableSetOf<String>()
+        val sidsWithEpisodes = mutableSetOf<String>()
         for (sid in subjectIds) {
             if (episodes.size >= 10000) break
             val seasons = dataOfOrNull("/wefeed-mobile-bff/subject-api/season-info?subjectId=${Uri.encode(sid)}")
@@ -764,44 +766,51 @@ class MovieBoxHDProvider : MainAPI() {
                 }
             }
         }
+        // Which sids already have episodes from season-info.
+        seen.forEach { sidsWithEpisodes += it.substringBefore("|") }
+        fun decodeEp(item: JSONObject): Pair<Int, Int>? {
+            val rawEp = item.optInt("episode", item.optInt("ep", 0))
+            if (rawEp <= 0) return null
+            val itemSe = item.optInt("se", 0)
+            val se: Int; val ep: Int
+            when {
+                itemSe > 0 && rawEp >= 10000 && rawEp / 10000 == itemSe && rawEp % 10000 != 0 ->
+                    { se = itemSe; ep = rawEp % 10000 }
+                itemSe > 0 && rawEp >= 100 && rawEp / 100 == itemSe && rawEp % 100 != 0 ->
+                    { se = itemSe; ep = rawEp % 100 }
+                itemSe > 0 -> { se = itemSe; ep = rawEp }
+                rawEp >= 10000 && rawEp % 10000 != 0 -> { se = rawEp / 10000; ep = rawEp % 10000 }
+                rawEp >= 100 && rawEp % 100 != 0 -> { se = rawEp / 100; ep = rawEp % 100 }
+                else -> { se = 1; ep = rawEp }
+            }
+            return if (se in 1..100 && ep in 1..10000) se to ep else null
+        }
         for (sid in subjectIds) {
             if (episodes.size >= 10000) break
-            // Always merge the resource pager (dedup via seen): partial
-            // season-info must not hide later seasons either.
+            // Merge the resource pager (dedup via seen) so partial
+            // season-info cannot hide later seasons, but gate the extra
+            // pages: page 1 is a probe; continue only if it (or a missing
+            // season-info) shows episodes season-info did not.
             val list = if (sid == id) titleResourceItems else {
                 val items = mutableListOf<JSONObject>()
                 var fpage = 1
                 while (fpage <= 10 && items.size < 10000) {
                     val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(sid)}&se=1&ep=1&page=$fpage") ?: break
-                    items += (res.optJSONArray("list")?.objects() ?: emptyList())
-                        .take(10000 - items.size)
+                    val pageItems = res.optJSONArray("list")?.objects() ?: emptyList()
+                    items += pageItems.take(10000 - items.size)
                     if (res.optJSONObject("pager")?.optBoolean("hasMore") != true) break
+                    if (fpage == 1 && sid in sidsWithEpisodes && pageItems.none { item ->
+                            val d = decodeEp(item); d != null && "$sid|${d.first}|${d.second}" !in seen
+                        }) break
                     fpage++
                 }
                 items
             }
             for (item in list) {
                 if (episodes.size >= 10000) break
-                val rawEp = item.optInt("episode", item.optInt("ep", 0))
-                if (rawEp <= 0) continue
-                val itemSe = item.optInt("se", 0)
-                // Encoded forms: se*10000+ep / se*100+ep, only when the
-                // decoded remainder is a real episode. Plain multiples
-                // of 100 (episode 100, also with se present) stay plain:
-                // ep 0 would make loadLinks treat it as a movie.
-                val se: Int
-                val ep: Int
-                when {
-                    itemSe > 0 && rawEp >= 10000 && rawEp / 10000 == itemSe && rawEp % 10000 != 0 ->
-                        { se = itemSe; ep = rawEp % 10000 }
-                    itemSe > 0 && rawEp >= 100 && rawEp / 100 == itemSe && rawEp % 100 != 0 ->
-                        { se = itemSe; ep = rawEp % 100 }
-                    itemSe > 0 -> { se = itemSe; ep = rawEp }
-                    rawEp >= 10000 && rawEp % 10000 != 0 -> { se = rawEp / 10000; ep = rawEp % 10000 }
-                    rawEp >= 100 && rawEp % 100 != 0 -> { se = rawEp / 100; ep = rawEp % 100 }
-                    else -> { se = 1; ep = rawEp }
-                }
-                if (se !in 1..100 || ep !in 1..10000) continue
+                // Encoded forms decoded in decodeEp; plain multiples of
+                // 100 stay plain (ep 0 would look like a movie).
+                val (se, ep) = decodeEp(item) ?: continue
                 val key = "$sid|$se|$ep"
                 if (!seen.add(key)) continue
                 episodes += newEpisode(key, { this.season = se; this.episode = ep; this.name = epName(sid, se, ep) }, false)
@@ -900,6 +909,7 @@ class MovieBoxHDProvider : MainAPI() {
                 val hexGroups = low6.split(":").filter { it.isNotEmpty() && !it.contains(".") }
                 if (hexGroups.size > 6 || hexGroups.any { it.length > 4 }) return false
                 if (!low6.contains("::") && hexGroups.size != 6) return false
+                if (low6.contains("::") && hexGroups.size > 5) return false
                 val v4 = low6.substringAfterLast(":")
                 val oct = v4.split(".").map { it.toIntOrNull() }
                 if (oct.size != 4 || oct.any { it == null || it !in 0..255 }) return false
@@ -911,6 +921,7 @@ class MovieBoxHDProvider : MainAPI() {
                 val groups = low6.split(":").filter { it.isNotEmpty() }
                 if (groups.size > 8 || groups.any { it.length > 4 }) return false
                 if (!low6.contains("::") && groups.size != 8) return false
+                if (low6.contains("::") && groups.size > 7) return false
                 val mapped = (low6.startsWith("::ffff:") || low6.startsWith("0:0:0:0:0:ffff:") ||
                     (low6.startsWith("::") && groups.size == 2))
                 if (mapped && groups.size >= 2) {
@@ -1069,10 +1080,11 @@ class MovieBoxHDProvider : MainAPI() {
                                 src.optJSONArray("dubs")?.objects()?.forEach { d ->
                                     val ds = cleanId(d.optString("subjectId")) ?: return@forEach
                                     val old = bySid[ds]
-                                    val better = old == null ||
-                                        (old.optString("lanName").isBlank() && d.optString("lanName").isNotBlank()) ||
-                                        (!old.optBoolean("original") && d.optBoolean("original"))
-                                    if (better) bySid[ds] = d
+                                    bySid[ds] = if (old == null) d else JSONObject(old.toString()).apply {
+                                        if (optString("lanName").isBlank() && d.optString("lanName").isNotBlank())
+                                            put("lanName", d.optString("lanName"))
+                                        if (d.optBoolean("original")) put("original", true)
+                                    }
                                 }
                             }
                             if (bySid.isNotEmpty()) {
@@ -1122,10 +1134,11 @@ class MovieBoxHDProvider : MainAPI() {
         }
 
         var detectorLinks = 0
+        run detectorScan@{
         detail?.optJSONArray("resourceDetectors")?.objects()?.forEach { detector ->
-            if (detectorLinks >= 2500) return@forEach
+            if (detectorLinks >= 2500) return@detectorScan
             detector.optJSONArray("resolutionList")?.objects()?.forEach { res ->
-                if (detectorLinks >= 2500) return@forEach
+                if (detectorLinks >= 2500) return@detectorScan
                 val resEpisode = res.optInt("episode", res.optInt("ep", 0))
                 val resSeason = res.optInt("se", 0)
                 // Episode may be plain (5), season*100+ep (205) or
@@ -1149,6 +1162,7 @@ class MovieBoxHDProvider : MainAPI() {
                 callback(newVideoLink(direct, 0, dub = dubTag(id)))
                 found = true
             }
+        }
         }
 
         // 2. Per-episode resources.

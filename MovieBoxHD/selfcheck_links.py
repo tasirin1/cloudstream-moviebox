@@ -20,6 +20,10 @@ import uuid
 
 DEADLINE = None  # set in main guard
 
+def _reject_const(x): raise ValueError(x)
+def json_loads_strict(t):
+    return json.loads(t, parse_constant=_reject_const)
+
 def check_deadline(where):
     if DEADLINE and time.monotonic() > DEADLINE:
         raise SystemExit(f"FAIL: deadline exceeded at {where}")
@@ -55,7 +59,7 @@ def absorb(x_user):
     if not x_user or not json_depth_ok(x_user):
         return
     try:
-        t = json.loads(x_user).get("token")
+        t = json.loads_strict(x_user).get("token")
     except Exception:
         return
     if isinstance(t, bool): t = "true" if t else "false"
@@ -90,8 +94,12 @@ def json_depth_ok(raw):
 
 
 def clean_id(v):
-    if isinstance(v, bool) or not isinstance(v, (str, int, float)):
+    if v is None:
         return None
+    if isinstance(v, bool):
+        v = "true" if v else "false"
+    if isinstance(v, (list, dict)):
+        v = json.dumps(v, separators=(",", ":"), ensure_ascii=False)
     if isinstance(v, float) or (isinstance(v, int) and abs(v) >= 2**63):
         v = float(v); ax = abs(v)
         if ax != 0 and (ax >= 1e7 or ax < 1e-3):
@@ -198,7 +206,7 @@ def request(path, body=None, bootstrap=False):
                     if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
                         errors.append(f"{host} body too large/deep")
                         continue
-                    root = json.loads(_raw)
+                    root = json.loads_strict(_raw)
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -273,9 +281,11 @@ def playable(url):
                 return False
             if "::" not in low6 and len(_hex) != 6:
                 return False
+            if "::" in low6 and len(_hex) > 5:
+                return False
             v4 = low6.rsplit(":", 1)[1]
             parts = v4.split(".")
-            if len(parts) != 4 or not all(x.isascii() and x.isdigit() and len(x) <= 3 and int(x) <= 255 for x in parts):
+            if len(parts) != 4 or not all(x.isdecimal() and len(x) <= 3 and int(x) <= 255 for x in parts):
                 return False
             o = [int(x) for x in parts]
             if o[0] in (0, 10, 127) or (o[0] == 172 and 16 <= o[1] <= 31) or \
@@ -288,6 +298,8 @@ def playable(url):
                 return False
             if "::" not in low6 and len(groups) != 8:
                 return False
+            if "::" in low6 and len(groups) > 7:
+                return False
             mapped = low6.startswith("::ffff:") or low6.startswith("0:0:0:0:0:ffff:") or \
                 (low6.startswith("::") and len(groups) == 2)
             if mapped and len(groups) >= 2:
@@ -297,11 +309,11 @@ def playable(url):
                    (o1 == 100 and 64 <= o2 <= 127) or o1 >= 224:
                     return False
         rest = authority[close + 1:]
-        if rest and (not rest.startswith(":") or not rest[1:].isascii() or not rest[1:].isdigit() or len(rest[1:]) > 5 or not 1 <= int(rest[1:]) <= 65535):
+        if rest and (not rest.startswith(":") or not rest[1:].isdecimal() or len(rest[1:]) > 5 or not 1 <= int(rest[1:]) <= 65535):
             return False
     else:
         host = authority.split(":")[0][:-1] if authority.split(":")[0].endswith(".") else authority.split(":")[0]
-        if ":" in authority and (not authority.split(":", 1)[1].isascii() or not authority.split(":", 1)[1].isdigit() or len(authority.split(":", 1)[1]) > 5 or not 1 <= int(authority.split(":", 1)[1]) <= 65535):
+        if ":" in authority and (not authority.split(":", 1)[1].isdecimal() or len(authority.split(":", 1)[1]) > 5 or not 1 <= int(authority.split(":", 1)[1]) <= 65535):
             return False
         if not host or len(host) > 253 or "." not in host:
             return False
@@ -309,11 +321,11 @@ def playable(url):
         if any(len(lb) > 63 for lb in labels):
             return False
         if any(not lb or lb.startswith("-") or lb.endswith("-") or
-               any(not (c.isalnum() or c == "-") for c in lb) for lb in labels):
+               any(not (c.isalpha() or c.isdecimal() or c == "-") for c in lb) for lb in labels):
             return False
         if any(lb.lower().startswith("0x") for lb in labels):
             return False
-        if all(lb.isascii() and lb.isdigit() for lb in labels):
+        if all(lb.isdecimal() for lb in labels):
             if any(len(lb) > 1 and lb.startswith("0") for lb in labels):
                 return False
             if len(labels) != 4 or any(len(lb) > 3 for lb in labels):
@@ -429,7 +441,7 @@ def web_play(sid, se, ep):
         if resp.status != 200:
             return {}
         _raw = resp.read(8_388_609)
-        root = json.loads(_raw) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
+        root = json.loads_strict(_raw) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
     return root if isinstance(root, dict) else {}
 
 

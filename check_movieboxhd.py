@@ -11,6 +11,10 @@ import argparse, base64, hashlib, hmac, json, sys, time, urllib.error, urllib.pa
 
 DEADLINE = None  # set in main(): whole run, not per request
 
+def _reject_const(x): raise ValueError(x)
+def json_loads_strict(t):
+    return json.loads(t, parse_constant=_reject_const)
+
 def check_deadline(where):
     if DEADLINE and time.monotonic() > DEADLINE:
         raise SystemExit(f"FAIL: deadline exceeded at {where}")
@@ -54,7 +58,7 @@ def absorb(x_user):
     if not x_user or not json_depth_ok(x_user):
         return
     try:
-        token = json.loads(x_user).get("token")
+        token = json.loads_strict(x_user).get("token")
     except Exception:
         return
     if isinstance(token, bool): token = "true" if token else "false"
@@ -135,9 +139,12 @@ def java_str(v):
     return v if isinstance(v, str) else ""
 
 def clean_id(v):
-    if isinstance(v, bool) or not isinstance(v, (str, int, float)):
+    if v is None:
         return None
-    s = java_str(v).strip()
+    if isinstance(v, (list, dict)):
+        s = json.dumps(v, separators=(",", ":"), ensure_ascii=False)
+    else:
+        s = java_str(v).strip()
     if not s or len(s) > 100 or any(c == "|" or ord(c) <= 32 or ord(c) == 127 for c in s):
         return None
     return s
@@ -223,7 +230,7 @@ def request(path_q, method="GET", body=None, bootstrap=False):
                     if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
                         errors.append(f"{host} body too large/deep")
                         continue
-                    root = json.loads(_raw)
+                    root = json.loads_strict(_raw)
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -282,12 +289,7 @@ def subjects_of(node):
             _add(r.get("subjects"))
             if len(out) >= 5000:
                 break
-    seen, dedup = set(), []
-    for x in out[:5000]:
-        k = str(x.get("subjectId") or "")
-        if not k or k not in seen:
-            seen.add(k); dedup.append(x)
-    return dedup
+    return out[:5000]
 
 def main():
     global DEADLINE
@@ -310,11 +312,14 @@ def main():
             continue
         _india = __import__("re").compile(r"\b(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)\b")
         def _allowed(x):
-            _t = (str(x.get("title") or "")[:2000] or str(x.get("name") or "")[:2000]).strip()[:500]
+            _raw = java_str(x.get("title"))[:2000]
+            if not _raw.strip():
+                _raw = java_str(x.get("name"))[:2000]
+            _t = _raw.strip()[:500]
             if not _t:
                 return False
-            _hay = (_t + " " + str(x.get("countryName") or "")[:2000].strip()[:200].lower().replace(".", "")
-                    + " " + str(x.get("genre") or "")[:2000].strip()[:1000].lower()).lower()
+            _hay = (_t + " " + java_str(x.get("countryName"))[:2000].strip()[:200].lower().replace(".", "")
+                    + " " + java_str(x.get("genre"))[:2000].strip()[:1000].lower()).lower()
             return not _india.search(_hay)
         _seen_c = set(); _cands = []
         for s in subjects_of(d):
@@ -339,13 +344,26 @@ def main():
                 continue
             if str(cand.get("subjectId") or "") != str(s["subjectId"]):
                 continue
-            if not any(clean_id(d.get("subjectId")) not in (None, clean_id(s.get("subjectId"))) for d in dicts(cand.get("dubs"))):
-                try:
-                    _alt = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(s['subjectId']))}&detail=1"))
-                    if any(clean_id(d.get("subjectId")) not in (None, clean_id(s.get("subjectId"))) for d in dicts(_alt.get("dubs"))):
-                        cand = {**cand, "dubs": list({clean_id(d.get("subjectId")): d for d in dicts(cand.get("dubs")) + dicts(_alt.get("dubs")) if clean_id(d.get("subjectId"))}.values())}
-                except SystemExit:
-                    pass
+            try:
+                _alt = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(s['subjectId']))}&detail=1"))
+                _by = {}
+                for d in dicts(cand.get("dubs")) + dicts(_alt.get("dubs")):
+                    _k = clean_id(d.get("subjectId"))
+                    if not _k:
+                        continue
+                    if _k in _by:
+                        _m = dict(_by[_k])
+                        if not str(_m.get("lanName") or "").strip() and str(d.get("lanName") or "").strip():
+                            _m["lanName"] = d.get("lanName")
+                        if opt_bool(d.get("original")):
+                            _m["original"] = True
+                        _by[_k] = _m
+                    else:
+                        _by[_k] = d
+                if _by:
+                    cand = {**cand, "dubs": list(_by.values())}
+            except SystemExit:
+                pass
             # Provider cap id+7 applies after dedup/self filtering.
             _seen_d = {clean_id(s.get("subjectId"))}
             cand_dubs = []
@@ -420,7 +438,7 @@ def main():
             if resp.status != 200:
                 raise SystemExit(f"FAIL: recommend HTTP {resp.status}")
             _raw = resp.read(8_388_609)
-            root = json.loads(_raw) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
+            root = json.loads_strict(_raw) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
         _data = root.get("data") if isinstance(root, dict) else None
         items = dicts(_data.get("movieItems")) if isinstance(_data, dict) else []
     except Exception as e:
@@ -428,10 +446,10 @@ def main():
     import re as _re
     india = _re.compile(r"\b(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)\b")
     def _s(v):
-        return v if isinstance(v, str) else (str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else "")
+        return java_str(v)
     usable = [i for i in items if clean_id(i.get("id"))
               and clean_id(i.get("id")) != clean_id(sid) and _s(i.get("name")).strip()
-              and not india.search((_s(i.get("name"))[:2000].strip()[:500] + " "
+              and not india.search((_s(i.get("name")).strip()[:500] + " "
                                     + _s(i.get("countryName"))[:2000].strip()[:200].lower().replace(".", "")
                                     + " " + _s(i.get("genre"))[:2000].strip()[:1000].lower()).lower())]
     check(usable, f"recommend movieItems has no usable id/name rows ({len(items)} items)")
