@@ -494,11 +494,13 @@ class MovieBoxHDProvider : MainAPI() {
         }
 
         // Series: seasons come from season-info, one call per dub (language variant).
+        // Cap dub variants too: total episodes are bounded below, but
+        // each dub is also a season-info request.
         val subjectIds = mutableListOf(id)
         val dubNames = mutableMapOf<String, String>()
         data.optJSONArray("dubs")?.objects()?.forEach { dub ->
             val dsid = dub.optString("subjectId").takeIf { it.isNotBlank() } ?: return@forEach
-            if (dsid !in subjectIds) subjectIds += dsid
+            if (dsid !in subjectIds && subjectIds.size < 8) subjectIds += dsid
             if (!dub.optBoolean("original")) {
                 dub.optString("lanName").takeIf { it.isNotBlank() }?.let { dubNames[dsid] = it }
             }
@@ -530,12 +532,15 @@ class MovieBoxHDProvider : MainAPI() {
         for (sid in subjectIds) {
             val seasons = dataOfOrNull("/wefeed-mobile-bff/subject-api/season-info?subjectId=${Uri.encode(sid)}")
                 ?.optJSONArray("seasons")?.objects() ?: continue
-            for (season in seasons) {
+            for (season in seasons.take(100)) {
                 val se = season.optInt("se", 1)
-                // Bound server values: a bogus maxEp must not hang/OOM the STB.
+                // Bound server values AND the aggregate: per-field caps
+                // alone still allow 100 seasons x 5000 eps x N dubs.
                 if (se !in 1..100) continue
+                if (episodes.size >= 10000) break
                 val maxEp = season.optInt("maxEp", 0).coerceIn(0, 5000)
                 for (ep in 1..maxEp) {
+                    if (episodes.size >= 10000) break
                     val key = "$sid|$se|$ep"
                     if (!seen.add(key)) continue
                     episodes += newEpisode(key, {
