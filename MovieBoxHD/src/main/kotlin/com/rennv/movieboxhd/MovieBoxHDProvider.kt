@@ -489,10 +489,10 @@ class MovieBoxHDProvider : MainAPI() {
     )
 
     private fun JSONObject.allowedContent(strictWestern: Boolean = false): Boolean {
-        val title = optString("title").ifBlank { optString("name") }.take(500).trim()
+        val title = optString("title").take(2000).ifBlank { optString("name").take(2000) }.trim().take(500)
         if (title.isBlank()) return false
-        val country = optString("countryName").take(200).trim().lowercase(Locale.ROOT).replace(".", "")
-        val genre = optString("genre").take(1000).lowercase(Locale.ROOT)
+        val country = optString("countryName").take(2000).trim().take(200).lowercase(Locale.ROOT).replace(".", "")
+        val genre = optString("genre").take(2000).trim().take(1000).lowercase(Locale.ROOT)
         val hay = "$title $country $genre".lowercase(Locale.ROOT)
         // Whole words only: "indiana jones" must not match "india".
         if (indiaRegex.containsMatchIn(hay)) return false
@@ -627,7 +627,7 @@ class MovieBoxHDProvider : MainAPI() {
         val tags = data.optString("genre").take(1000).split(",").map { it.trim().take(50) }.filter { it.isNotEmpty() }.take(20)
         val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) }
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7)
-        val score = data.optString("imdbRatingValue").toDoubleOrNull()
+        val score = data.optString("imdbRatingValue").take(20).toDoubleOrNull()
             ?.takeIf { it in 0.0..10.0 }?.let { Score.from10(it.toString()) }
         val actors = data.optJSONArray("staffList")?.objects()
             ?.filter { it.optInt("staffType") == 1 }
@@ -658,10 +658,20 @@ class MovieBoxHDProvider : MainAPI() {
                 val d = cleanId(it.optString("subjectId")); d != null && d != id
             } != false) {
             dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")
-                ?.optJSONArray("dubs")?.let {
-                    if (it.objects().any { d ->
+                ?.optJSONArray("dubs")?.let { altDubs ->
+                    if (altDubs.objects().any { d ->
                         val ds = cleanId(d.optString("subjectId")); ds != null && ds != id
-                    }) data.put("dubs", it)
+                    }) {
+                        val merged = org.json.JSONArray()
+                        val seenDub = mutableSetOf<String>()
+                        listOf(data.optJSONArray("dubs"), altDubs).forEach { arr ->
+                            arr?.objects()?.forEach { d ->
+                                val ds = cleanId(d.optString("subjectId"))
+                                if (ds != null && seenDub.add(ds)) merged.put(d)
+                            }
+                        }
+                        if (merged.length() > 0) data.put("dubs", merged)
+                    }
                 }
         }
         val subjectIds = mutableListOf(id)
@@ -718,10 +728,12 @@ class MovieBoxHDProvider : MainAPI() {
 
         val episodes = mutableListOf<Episode>()
         val seen = mutableSetOf<String>()
+        val sidsWithEpisodes = mutableSetOf<String>()
         for (sid in subjectIds) {
             if (episodes.size >= 10000) break
+            val beforeSid = episodes.size
             val seasons = dataOfOrNull("/wefeed-mobile-bff/subject-api/season-info?subjectId=${Uri.encode(sid)}")
-                ?.optJSONArray("seasons")?.objects() ?: continue
+                ?.optJSONArray("seasons")?.objects() ?: emptyList()
             var seasonCount = 0
             val seenSeasons = mutableSetOf<Int>()
             val processedMaxEp = mutableMapOf<Int, Int>()
@@ -752,11 +764,24 @@ class MovieBoxHDProvider : MainAPI() {
                     }, false)
                 }
             }
+            if (episodes.size > beforeSid) sidsWithEpisodes += sid
         }
-        if (episodes.isEmpty()) {
-            // Follow the resource pager like the title loop above:
-            // season-info failing must not hide later episodes.
-            val list = titleResourceItems
+        for (sid in subjectIds) {
+            if (sid in sidsWithEpisodes || episodes.size >= 10000) continue
+            // Follow the resource pager: season-info failing for one dub
+            // must not hide that dub's episodes.
+            val list = if (sid == id) titleResourceItems else {
+                val items = mutableListOf<JSONObject>()
+                var fpage = 1
+                while (fpage <= 10 && items.size < 10000) {
+                    val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(sid)}&se=1&ep=1&page=$fpage") ?: break
+                    items += (res.optJSONArray("list")?.objects() ?: emptyList())
+                        .take(10000 - items.size)
+                    if (res.optJSONObject("pager")?.optBoolean("hasMore") != true) break
+                    fpage++
+                }
+                items
+            }
             for (item in list) {
                 if (episodes.size >= 10000) break
                 val rawEp = item.optInt("episode", item.optInt("ep", 0))
@@ -779,11 +804,12 @@ class MovieBoxHDProvider : MainAPI() {
                     else -> { se = 1; ep = rawEp }
                 }
                 if (se !in 1..100 || ep !in 1..10000) continue
-                val key = "$id|$se|$ep"
+                val key = "$sid|$se|$ep"
                 if (!seen.add(key)) continue
-                episodes += newEpisode(key, { this.season = se; this.episode = ep; this.name = epName(id, se, ep) }, false)
+                episodes += newEpisode(key, { this.season = se; this.episode = ep; this.name = epName(sid, se, ep) }, false)
             }
-            if (episodes.isEmpty()) {
+        }
+        if (episodes.isEmpty()) {
                 episodes += newEpisode("$id|1|1", { this.season = 1; this.episode = 1; this.name = "Episode 1" }, false)
             }
         }
@@ -799,7 +825,8 @@ class MovieBoxHDProvider : MainAPI() {
         }
     }
 
-    private fun parseDuration(value: String): Int? {
+    private fun parseDuration(rawValue: String): Int? {
+        val value = rawValue.take(100)
         if (value.isBlank()) return null
         // "1:30:00" / "90:00" clock form first, then "1h 30m", then plain minutes.
         Regex("^(\\d+):(\\d{1,2})(?::(\\d{1,2}))?$").find(value.trim())?.let { m ->
@@ -871,7 +898,7 @@ class MovieBoxHDProvider : MainAPI() {
             if (low6 == "::1" || low6 == "0:0:0:0:0:0:0:1" || low6 == "::" ||
                 low6.startsWith("fe8") || low6.startsWith("fe9") ||
                 low6.startsWith("fea") || low6.startsWith("feb") ||
-                low6.startsWith("fc") || low6.startsWith("fd")) return false
+                low6.startsWith("fc") || low6.startsWith("fd") || low6.startsWith("ff")) return false
             if (low6.contains(".")) {
                 val v4 = low6.substringAfterLast(":")
                 val oct = v4.split(".").map { it.toIntOrNull() }
@@ -898,15 +925,16 @@ class MovieBoxHDProvider : MainAPI() {
             }
             val rest = authority.substring(close + 1)
             if (rest.isNotEmpty() && (!rest.startsWith(":") || rest.drop(1).any { !it.isDigit() } ||
-                rest.drop(1).toIntOrNull() !in 0..65535)) return false
+                rest.drop(1).toIntOrNull() !in 1..65535)) return false
             return true
         }
         var host = authority.substringBefore(":")
         if (host.endsWith(".")) host = host.dropLast(1)
         if (":" in authority && (authority.substringAfter(":").any { !it.isDigit() } ||
-            authority.substringAfter(":").toIntOrNull() !in 0..65535)) return false
-        if (host.isBlank() || !host.contains(".")) return false
+            authority.substringAfter(":").toIntOrNull() !in 1..65535)) return false
+        if (host.isBlank() || host.length > 253 || !host.contains(".")) return false
         val labels = host.split(".")
+        if (labels.any { it.length > 63 }) return false
         if (labels.any { it.isBlank() || it.startsWith("-") || it.endsWith("-") ||
                 it.any { c -> !c.isLetterOrDigit() && c != '-' } }) return false
         if (labels.any { it.lowercase(Locale.ROOT).startsWith("0x") }) return false
@@ -948,6 +976,7 @@ class MovieBoxHDProvider : MainAPI() {
         // Signed (Cookie) variants dedup separately: the same URL first
         // seen plain must not block the signed copy that actually plays.
         val seenSignedLinks = mutableSetOf<Pair<String, String>>()
+        val seenSignedUrls = mutableSetOf<String>()
         val seenSubs = mutableSetOf<String>()
         // sid -> dub language name, so stream links say which audio they carry.
         val dubLabels = mutableMapOf<String, String>()
@@ -973,17 +1002,17 @@ class MovieBoxHDProvider : MainAPI() {
                     val fresh = streamCount < 30 && (if (cookie.isNotBlank()) seenSignedLinks.add(link to cookie)
                         else seenLinks.add(link))
                     if (fresh) {
+                        if (cookie.isNotBlank()) seenSignedUrls += link
                         sentFresh = true
                         streamCount++
                         callback(newSignedStream(link, quality, cookie, dubTag(sid)))
                         found = true
                     }
                 }
-                val streamId = stream.optString("id").take(200)
-                val alreadySent = link != null && (link in seenLinks ||
-                    seenSignedLinks.any { it.first == link })
-                val captionWorthy = sentFresh ||
-                    (alreadySent && captionLinkSeen.add(sid to link!!))
+                val streamId = stream.optString("id").takeIf { it.length <= 200 } ?: ""
+                val alreadySent = link != null && (link in seenLinks || link in seenSignedUrls)
+                val captionWorthy = (sentFresh || alreadySent) &&
+                    link != null && captionLinkSeen.add(sid to link)
                 if (captionWorthy && streamId.isNotBlank() && captionBudget > 0 &&
                     captionSeenAll.add(sid to streamId)) {
                     captionBudget--
@@ -1012,7 +1041,12 @@ class MovieBoxHDProvider : MainAPI() {
             o?.optJSONArray("dubs")?.objects()?.any {
                 val d = cleanId(it.optString("subjectId")); d != null && d != id
             } == true
-        if (detail == null || detail.optString("detailUrl").isBlank() ||
+        fun usableDetailPath(o: JSONObject?): Boolean {
+            val seg = o?.optString("detailUrl").orEmpty().take(2000)
+                .substringBefore("?").substringBefore("#").trimEnd('/').substringAfterLast("/")
+            return seg.isNotBlank() && seg.length <= 500
+        }
+        if (detail == null || !usableDetailPath(detail) ||
             !usableDetectors(detail) || !usableDubs(detail)) {
             // Merge, don't replace: keep whichever fields the first
             // response already had (detectors or detailUrl).
@@ -1020,13 +1054,21 @@ class MovieBoxHDProvider : MainAPI() {
                 ?.let { alt ->
                     val cur = detail
                     detail = if (cur == null) alt else {
-                        if (cur.optString("detailUrl").isBlank() &&
-                            alt.optString("detailUrl").isNotBlank())
+                        if (!usableDetailPath(cur) && usableDetailPath(alt))
                             cur.put("detailUrl", alt.optString("detailUrl"))
                         if (!usableDetectors(cur) && usableDetectors(alt))
                             cur.put("resourceDetectors", alt.optJSONArray("resourceDetectors"))
-                        if (!usableDubs(cur) && usableDubs(alt))
-                            cur.put("dubs", alt.optJSONArray("dubs"))
+                        if (usableDubs(alt)) {
+                            val merged = org.json.JSONArray()
+                            val seenDub = mutableSetOf<String>()
+                            listOf(cur, alt).forEach { src ->
+                                src.optJSONArray("dubs")?.objects()?.forEach { d ->
+                                    val ds = cleanId(d.optString("subjectId"))
+                                    if (ds != null && seenDub.add(ds)) merged.put(d)
+                                }
+                            }
+                            if (merged.length() > 0) cur.put("dubs", merged)
+                        }
                         cur
                     }
                 }

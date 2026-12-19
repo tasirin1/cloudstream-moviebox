@@ -302,7 +302,7 @@ def main():
             # load() throws otherwise), dubs need subjectId+lanName.
             if opt_int(cand.get("subjectType"), 1) not in (2, 7):
                 continue
-            if not str(cand.get("title") or cand.get("name") or "").strip():
+            if not (str(cand.get("title") or "").strip() or str(cand.get("name") or "").strip()):
                 continue
             if str(cand.get("subjectId") or "") != str(s["subjectId"]):
                 continue
@@ -310,7 +310,7 @@ def main():
                 try:
                     _alt = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(s['subjectId']))}&detail=1"))
                     if any(clean_id(d.get("subjectId")) not in (None, clean_id(s.get("subjectId"))) for d in dicts(_alt.get("dubs"))):
-                        cand = {**cand, "dubs": _alt["dubs"]}
+                        cand = {**cand, "dubs": list({clean_id(d.get("subjectId")): d for d in dicts(cand.get("dubs")) + dicts(_alt.get("dubs")) if clean_id(d.get("subjectId"))}.values())}
                 except SystemExit:
                     pass
             # Provider cap id+7 applies after dedup/self filtering.
@@ -324,7 +324,7 @@ def main():
                 cand_dubs.append(_x)
                 if len(cand_dubs) >= 7:
                     break
-            if any(str(x.get("subjectId") or "") in _seen_d
+            if any(clean_id(x.get("subjectId")) in _seen_d
                    and (str(x.get("lanName") or "").strip() or opt_bool(x.get("original")))
                    for x in dicts(cand.get("dubs"))):
                 sid, det, dubs = s["subjectId"], cand, cand_dubs
@@ -397,7 +397,7 @@ def main():
     def _s(v):
         return v if isinstance(v, str) else (str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else "")
     usable = [i for i in items if clean_id(i.get("id"))
-              and _s(i.get("id")) != str(sid) and _s(i.get("name")).strip()
+              and clean_id(i.get("id")) != clean_id(sid) and _s(i.get("name")).strip()
               and not india.search((str(i.get("name")) + " " + str(i.get("countryName") or "")
                                     + " " + str(i.get("genre") or "")).lower())]
     check(usable, f"recommend movieItems has no usable id/name rows ({len(items)} items)")

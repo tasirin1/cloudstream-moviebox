@@ -248,24 +248,26 @@ def playable(url):
         if ":::" in inside or (inside.startswith(":") and not inside.startswith("::")) or \
            (inside.endswith(":") and not inside.endswith("::")):
             return False
-        low6 = inside.lower()
+        low6 = ":".join((g.lstrip("0") or "0") if g and "." not in g else g for g in inside.lower().split(":"))
         if low6.startswith("64:ff9b:"):
             _parts = [g for g in low6.split(":") if g]
             if len(_parts) >= 2 and "." not in low6:
                 _hi = int(_parts[-2], 16); _o1, _o2 = _hi >> 8, _hi & 255
                 if _o1 in (0, 10, 127) or (_o1 == 172 and 16 <= _o2 <= 31) or \
-                   (_o1 == 192 and _o2 == 168) or (_o1 == 169 and _o2 == 254):
+                   (_o1 == 192 and _o2 == 168) or (_o1 == 169 and _o2 == 254) or \
+                   (_o1 == 100 and 64 <= _o2 <= 127) or _o1 >= 224:
                     return False
-        if low6 in ("::1", "0:0:0:0:0:0:0:1", "::") or low6.startswith(("fe8", "fe9", "fea", "feb", "fc", "fd")):
+        if low6 in ("::1", "0:0:0:0:0:0:0:1", "::") or low6.startswith(("fe8", "fe9", "fea", "feb", "fc", "fd", "ff")):
             return False
         if "." in low6:
             v4 = low6.rsplit(":", 1)[1]
             parts = v4.split(".")
-            if len(parts) != 4 or not all(x.isdigit() and int(x) <= 255 for x in parts):
+            if len(parts) != 4 or not all(x.isascii() and x.isdigit() and len(x) <= 3 and int(x) <= 255 for x in parts):
                 return False
             o = [int(x) for x in parts]
             if o[0] in (0, 10, 127) or (o[0] == 172 and 16 <= o[1] <= 31) or \
-               (o[0] == 192 and o[1] == 168) or (o[0] == 169 and o[1] == 254):
+               (o[0] == 192 and o[1] == 168) or (o[0] == 169 and o[1] == 254) or \
+               (o[0] == 100 and 64 <= o[1] <= 127) or o[0] >= 224:
                 return False
         else:
             groups = [g for g in low6.split(":") if g]
@@ -278,18 +280,21 @@ def playable(url):
             if mapped and len(groups) >= 2:
                 hi = int(groups[-2], 16); o1, o2 = hi >> 8, hi & 255
                 if o1 in (0, 10, 127) or (o1 == 172 and 16 <= o2 <= 31) or \
-                   (o1 == 192 and o2 == 168) or (o1 == 169 and o2 == 254):
+                   (o1 == 192 and o2 == 168) or (o1 == 169 and o2 == 254) or \
+                   (o1 == 100 and 64 <= o2 <= 127) or o1 >= 224:
                     return False
         rest = authority[close + 1:]
-        if rest and (not rest.startswith(":") or not rest[1:].isascii() or not rest[1:].isdigit() or len(rest[1:]) > 5 or int(rest[1:]) > 65535):
+        if rest and (not rest.startswith(":") or not rest[1:].isascii() or not rest[1:].isdigit() or len(rest[1:]) > 5 or not 1 <= int(rest[1:]) <= 65535):
             return False
     else:
         host = authority.split(":")[0][:-1] if authority.split(":")[0].endswith(".") else authority.split(":")[0]
-        if ":" in authority and (not authority.split(":", 1)[1].isascii() or not authority.split(":", 1)[1].isdigit() or len(authority.split(":", 1)[1]) > 5 or int(authority.split(":", 1)[1]) > 65535):
+        if ":" in authority and (not authority.split(":", 1)[1].isascii() or not authority.split(":", 1)[1].isdigit() or len(authority.split(":", 1)[1]) > 5 or not 1 <= int(authority.split(":", 1)[1]) <= 65535):
             return False
-        if not host or "." not in host:
+        if not host or len(host) > 253 or "." not in host:
             return False
         labels = host.split(".")
+        if any(len(lb) > 63 for lb in labels):
+            return False
         if any(not lb or lb.startswith("-") or lb.endswith("-") or
                any(not ((c.isascii() and c.isalnum()) or c == "-") for c in lb) for lb in labels):
             return False
@@ -378,18 +383,22 @@ def web_play(sid, se, ep):
     root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}")
     detail = next((root[k] for k in ("data","subject") if isinstance(root.get(k), dict)), None) if isinstance(root, dict) else None
     detail = detail if isinstance(detail, dict) else {}
-    if not detail.get("detailUrl"):
+    def _dp(o):
+        v = (o or {}).get("detailUrl")
+        v = v if isinstance(v, str) else (str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else "")
+        seg = v[:2000].split("?")[0].split("#")[0].rstrip("/").split("/")[-1]
+        return seg if seg.strip() and len(seg) <= 500 else ""
+    if not _dp(detail):
         try:
             _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}&detail=1")
             _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict)), None) if isinstance(_alt_root, dict) else None
-            if isinstance(_alt, dict) and _alt.get("detailUrl"):
+            if isinstance(_alt, dict) and _dp(_alt):
                 detail = {**detail, "detailUrl": _alt["detailUrl"]}
         except SystemExit:
             pass
     # Same extraction as the provider: strip trailing slash, last segment,
     # drop any query suffix.
-    raw_dp = detail.get("detailUrl")
-    dp = raw_dp.split("?")[0].split("#")[0].rstrip("/").split("/")[-1] if isinstance(raw_dp, str) else ""
+    dp = _dp(detail)
     check(dp, "detailPath empty after extraction")
     q = urllib.parse.urlencode({
         "subjectId": sid, "se": se, "ep": ep, "detailPath": dp, "streamSignType": 1,
