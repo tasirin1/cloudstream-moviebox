@@ -466,7 +466,7 @@ def subjects_of(node):
         else:
             for key, val in o.items():
                 if key not in by_id[k] or by_id[k][key] is None or \
-                        (not ktrim(java_str(by_id[k][key])) or java_str(by_id[k][key]) in ('{}', '[]', '0', '0000') or (isinstance(by_id[k][key], dict) and not ktrim(java_str(by_id[k][key].get('url'))) and (isinstance(val, dict) and ktrim(java_str(val.get('url')))) or java_str(val).startswith('http')) or (isinstance(by_id[k][key], list) and all(not ktrim(java_str(v)) or java_str(v) in ('{}', '{"url":""}', '{"subjectId":""}') for v in by_id[k][key]))) and java_str(val) not in ('', '{}', '[]'):
+                        (not ktrim(java_str(by_id[k][key])) or java_str(by_id[k][key]) in ('{}', '[]', '0', '0000') or (isinstance(by_id[k][key], dict) and not ktrim(java_str(by_id[k][key].get('url'))) and ((isinstance(val, dict) and ktrim(java_str(val.get('url')))) or (key == 'cover' and java_str(val).startswith('http')))) or (isinstance(by_id[k][key], list) and all(not ktrim(java_str(v)) or java_str(v) in ('{}', '{"url":""}', '{"subjectId":""}') for v in by_id[k][key]))) and java_str(val) not in ('', '{}', '[]'):
                     by_id[k][key] = val
     return order
 
@@ -511,7 +511,7 @@ def main():
             if len(_cands) >= 200:
                 break
         for s in _cands:
-            if opt_int(s.get("subjectType"), 1) not in (2, 7) and "serie" not in java_str(s.get("subjectType")).lower() and java_str(s.get("subjectType")).lower() not in ("tv", "tvseries", "tv_series"):
+            if opt_int(s.get("subjectType"), 1) not in (2, 7) and "serie" not in java_str(s.get("subjectType")).lower() and java_str(s.get("subjectType")).lower() not in ("tv", "tvseries", "tv_series", "tv series"):
                 continue
             try:
                 _root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(clean_id(s.get("subjectId")) or "")}")
@@ -526,7 +526,7 @@ def main():
                 continue
             # Detail must really be that series with a title (provider
             # load() throws otherwise), dubs need subjectId+lanName.
-            if opt_int(cand.get("subjectType"), 1) not in (2, 7) and "serie" not in java_str(cand.get("subjectType")).lower() and java_str(cand.get("subjectType")).lower() not in ("tv", "tvseries", "tv_series"):
+            if opt_int(cand.get("subjectType"), 1) not in (2, 7) and "serie" not in java_str(cand.get("subjectType")).lower() and java_str(cand.get("subjectType")).lower() not in ("tv", "tvseries", "tv_series", "tv series"):
                 continue
             if not (ktrim(java_str(cand.get("title"))) or ktrim(java_str(cand.get("name")))):
                 continue

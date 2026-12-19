@@ -408,8 +408,8 @@ class MovieBoxHDProvider : MainAPI() {
                 t.startsWith("4k") || t.startsWith("uhd") -> 2160
                 t.startsWith("8k") -> 4320
                 t.startsWith("fhd") -> 1080
-                t.startsWith("hd") -> 720
-                t.startsWith("sd") -> 480
+                t.startsWith("hd") && !t.startsWith("hdr") -> 720
+                t.startsWith("sd") && !t.startsWith("sdr") -> 480
                 else -> Regex("(\\d{3,4})p").find(t)?.groupValues?.get(1)?.toIntOrNull()
                     ?: t.substringAfter("x").toIntOrNull()
                     ?: t.toIntOrNull()
@@ -424,7 +424,7 @@ class MovieBoxHDProvider : MainAPI() {
             if (picked != null && subj !== picked) {
                 val ks = subj.keys()
                 while (ks.hasNext()) { val k = ks.next()
-                    if (!picked.has(k) || picked.optString(k).isBlank() || picked.optString(k) in listOf("{}", "[]", "0", "[{}]", "[{\"subjectId\":\"\"}]", "{\"url\":\"\"}"))
+                    if (!picked.has(k) || picked.optString(k).isBlank() || picked.optString(k) in listOf("{}", "[]", "0", "[{}]", "[{\"subjectId\":\"\"}]", "{\"url\":\"\"}") || (k == "cover" && !validHttpUrl(picked.optString(k)) && !validHttpUrl(picked.optJSONObject(k)?.optString("url") ?: "")))
                         picked.put(k, subj.opt(k)) }
             }
         }
@@ -489,7 +489,7 @@ class MovieBoxHDProvider : MainAPI() {
                 if (esc) esc = false else if (ch == '\\') esc = true else if (ch == quote) inStr = false
             } else when (ch) {
                 '"' -> { inStr = true; quote = ch }
-                '\'' -> if ((i >= 1 && text[i - 1] in "{[") || (i >= 2 && text[i - 2] in ":,[{")) { inStr = true; quote = ch }
+                '\'' -> { var j = i - 1; while (j >= 0 && text[j] in " \t") j--; if (j >= 0 && text[j] in ":,[{") { inStr = true; quote = ch } }
                 '{', '[' -> if (++depth > 100) return false
                 '}', ']' -> depth--
             }
@@ -543,7 +543,7 @@ class MovieBoxHDProvider : MainAPI() {
                 }
             }
         }
-        return ordered to out.mapNotNull { cleanId(it.optString("subjectId")) }.distinct().size.coerceAtLeast(ordered.size)
+        return ordered to maxOf(ordered.size, out.groupBy { cleanId(it.optString("subjectId")) ?: it.optString("title") }.values.maxOfOrNull { it.size }?.let { out.size / it } ?: out.size)
     }
 
     private fun JSONArray.objects(limit: Int = 10000): List<JSONObject> =
@@ -789,7 +789,7 @@ class MovieBoxHDProvider : MainAPI() {
         val epTitles = mutableMapOf<String, String>()
         val titleResourceItems = mutableListOf<JSONObject>()
         var page = 1
-        while (page <= 10) {
+        while (page <= 10 && (titleResourceItems.size < 10000 || epTitles.size < 10000)) {
             val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(id)}&se=1&ep=1&page=$page") ?: break
             val pageItems = res.optJSONArray("list")?.objects() ?: emptyList()
             if (titleResourceItems.size < 10000)
@@ -1193,7 +1193,7 @@ class MovieBoxHDProvider : MainAPI() {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
             val streams = ((play.optJSONArray("streams")?.objects() ?: emptyList()) +
                 (play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()))
-                .groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
+                .take(2000).groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
                 .values.map { group ->
                     val best = group.maxBy { st ->
                         qualityOf(st.optString("resolutions"))
@@ -1346,7 +1346,7 @@ class MovieBoxHDProvider : MainAPI() {
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             var webCount = 0
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()
-                ?.groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
+                ?.take(2000).groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
                 ?.values?.map { g -> g.maxBy { st -> qualityOf(st.optString("resolutions")) } }
                 ?.forEach { stream ->
                 if (webCount >= 30) return@forEach

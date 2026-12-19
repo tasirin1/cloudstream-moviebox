@@ -816,6 +816,16 @@ if __name__ == "__main__":
            and playable(st.get("url"))]
     check(not bad, f"{len(bad)} bumper stream(s) pass playable filter")
     bumper_note = f"bumper filtered ({len(streams)} streams)"
+    try:
+        _res = data_of(request(f"/wefeed-mobile-bff/subject-api/resource?subjectId={SERIES_SID}&se=1&ep=1&page=1"))
+        check(isinstance(_res.get("list"), list), "resource list missing (schema changed?)")
+    except SystemExit as e:
+        raise SystemExit(f"FAIL: resource: {e}")
+    try:
+        _cap = data_of(request(f"/wefeed-h5api-bff/subject/get-stream-captions?subjectId={SERIES_SID}&id=&se=1&ep=1"))
+        check(isinstance(_cap.get("extCaptions", []), list), "captions extCaptions not list")
+    except SystemExit:
+        print("WARN: caption endpoint failed; provider merges three endpoints")
     # Provider webPlay is non-fatal, but this schema check must fail
     # loudly when H5 breaks, or the regression ships unnoticed.
     try:
