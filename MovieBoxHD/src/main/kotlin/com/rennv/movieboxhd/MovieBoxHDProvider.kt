@@ -110,6 +110,8 @@ class MovieBoxHDProvider : MainAPI() {
         private val identityLock = Any()
         private val tokenMutex = Mutex()
         @Volatile private var bootstrapTriedGen = -1
+        @Volatile private var bootstrapFailedAt = 0L
+        @Volatile private var bootstrapFailedGen = -1
         @Volatile private var identityGen = 0
         @Volatile private var bearerGen = -1
 
@@ -123,6 +125,18 @@ class MovieBoxHDProvider : MainAPI() {
                 bearerGen = -1
             }
         }
+    }
+
+    // Cap JSON bodies: a broken/compromised host must not OOM the STB.
+    private fun okhttp3.ResponseBody?.stringCapped(maxBytes: Long = 8_388_608): String {
+        val body = this ?: return ""
+        val source = body.source()
+        source.request(maxBytes + 1)
+        if (source.buffer.size > maxBytes) {
+            body.close()
+            throw IllegalStateException("response body too large")
+        }
+        return body.string()
     }
 
     override var name = "MovieBoxHD"
@@ -272,7 +286,7 @@ class MovieBoxHDProvider : MainAPI() {
                     // A 200 with a non-JSON body (WAF/challenge page) is a
                     // host failure, not data: try the next host.
                     val parsed = try {
-                        JSONObject(response.body?.string() ?: "{}")
+                        JSONObject(response.body.stringCapped().ifBlank { "{}" })
                     } catch (_: Exception) {
                         null
                     }
@@ -348,8 +362,18 @@ class MovieBoxHDProvider : MainAPI() {
             // retried by every parallel caller in turn (stampede); a
             // failed/cancelled one must be retryable later.
             if (bootstrapTriedGen == identityGen) return@withLock null
+            // A failed bootstrap must not repeat before every request:
+            // cool down per generation, identity rotation resets it.
+            if (bootstrapFailedGen == identityGen &&
+                System.currentTimeMillis() - bootstrapFailedAt < 300_000) return@withLock null
             val gen = identityGen
-            request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap = true)
+            try {
+                request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap = true)
+            } catch (e: Exception) {
+                bootstrapFailedGen = gen
+                bootstrapFailedAt = System.currentTimeMillis()
+                throw e
+            }
             bootstrapTriedGen = gen
             synchronized(identityLock) {
                 if (bearerGen == identityGen) bearer else null
@@ -394,7 +418,7 @@ class MovieBoxHDProvider : MainAPI() {
             try { response.body?.close() } catch (_: Exception) { }
             return null
         }
-        return try { JSONObject(response.body?.string().orEmpty()).optJSONObject("data") }
+        return try { JSONObject(response.body.stringCapped()).optJSONObject("data") }
         catch (_: Exception) { null }
     }
 
@@ -429,7 +453,7 @@ class MovieBoxHDProvider : MainAPI() {
     private fun JSONObject.allowedContent(strictWestern: Boolean = false): Boolean {
         val title = optString("title").ifBlank { optString("name") }.trim()
         if (title.isBlank()) return false
-        val country = optString("countryName").trim().lowercase(Locale.ROOT)
+        val country = optString("countryName").trim().lowercase(Locale.ROOT).replace(".", "")
         val genre = optString("genre").lowercase(Locale.ROOT)
         val hay = "$title $country $genre".lowercase(Locale.ROOT)
         // Whole words only: "indiana jones" must not match "india".
@@ -464,16 +488,17 @@ class MovieBoxHDProvider : MainAPI() {
         val text = app.get(
             "https://h5-api.aoneroom.com/wefeed-h5api-bff/subject/recommend?subjectId=${Uri.encode(id)}",
             headers = mapOf("User-Agent" to "Mozilla/5.0"),
-        ).body?.string().orEmpty()
+        ).body.stringCapped()
         val seenRec = mutableSetOf<String>()
         JSONObject(text).optJSONObject("data")?.optJSONArray("movieItems")?.objects()?.mapNotNull { item ->
-            val rid = item.optString("id").takeIf { it.isNotBlank() && it != id && seenRec.add(it) } ?: return@mapNotNull null
+            val rid = item.optString("id").takeIf { it.isNotBlank() && it != id && it !in seenRec } ?: return@mapNotNull null
             val rname = item.optString("name").trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
             // Recommendations obey the same content filter as home/search.
             val probe = JSONObject().put("title", rname)
                 .put("countryName", item.optString("countryName"))
                 .put("genre", item.optString("genre"))
             if (!probe.allowedContent()) return@mapNotNull null
+            seenRec += rid
             val st = item.optString("subjectType")
             val type = if (item.optInt("subjectType", 1) in listOf(2, 7) ||
                 st.contains("serie", ignoreCase = true) || st.contains("tv", ignoreCase = true))
@@ -526,7 +551,7 @@ class MovieBoxHDProvider : MainAPI() {
 
         // hasNext from the raw page size: a full page that filters down to
         // empty must not stop pagination.
-        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = raw.distinctBy { it.optString("subjectId").ifBlank { it.optString("title") } }.size >= 20)
+        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = (raw.count { it.optString("subjectId").isBlank() && it.optString("title").isBlank() } + raw.map { it.optString("subjectId").ifBlank { it.optString("title") } }.filter { it.isNotBlank() }.distinct().size) >= 20)
     }
 
     override suspend fun search(query: String, page: Int): SearchResponseList {
@@ -536,7 +561,7 @@ class MovieBoxHDProvider : MainAPI() {
         val raw = subjectsOf(dataOf("/wefeed-mobile-bff/subject-api/search/v2", "POST", body))
         val list = raw.mapNotNull { it.toSearchResponse(filterContent = true) }
             .distinctBy { it.url }
-        return list.toNewSearchResponseList(hasNext = raw.distinctBy { it.optString("subjectId").ifBlank { it.optString("title") } }.size >= 20)
+        return list.toNewSearchResponseList(hasNext = (raw.count { it.optString("subjectId").isBlank() && it.optString("title").isBlank() } + raw.map { it.optString("subjectId").ifBlank { it.optString("title") } }.filter { it.isNotBlank() }.distinct().size) >= 20)
     }
 
     override suspend fun load(url: String): LoadResponse {
@@ -589,6 +614,7 @@ class MovieBoxHDProvider : MainAPI() {
         data.optJSONArray("dubs")?.objects()?.forEach { dub ->
             val dsid = dub.optString("subjectId").takeIf { it.isNotBlank() } ?: return@forEach
             if (dsid !in subjectIds && subjectIds.size < 8) subjectIds += dsid
+            if (dsid !in subjectIds) return@forEach
             if (dub.optBoolean("original")) {
                 dubNames[dsid] =
                     dub.optString("lanName").takeIf { it.isNotBlank() } ?: "Original"
@@ -634,6 +660,7 @@ class MovieBoxHDProvider : MainAPI() {
         val episodes = mutableListOf<Episode>()
         val seen = mutableSetOf<String>()
         for (sid in subjectIds) {
+            if (episodes.size >= 10000) break
             val seasons = dataOfOrNull("/wefeed-mobile-bff/subject-api/season-info?subjectId=${Uri.encode(sid)}")
                 ?.optJSONArray("seasons")?.objects() ?: continue
             for (season in seasons.take(100)) {
@@ -758,7 +785,8 @@ class MovieBoxHDProvider : MainAPI() {
             val streams = play.optJSONArray("streams")?.objects()
                 ?.takeIf { list -> list.any { isPlayableUrl(it.optString("url")) } }
                 ?: play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()
-            streams.forEach { stream ->
+            val captionSeen = mutableSetOf<String>()
+            streams.take(30).forEach { stream ->
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) }
                 if (link != null) {
                     val quality = stream.optString("resolutions")
@@ -772,7 +800,7 @@ class MovieBoxHDProvider : MainAPI() {
                     }
                 }
                 val streamId = stream.optString("id")
-                if (streamId.isNotBlank()) {
+                if (streamId.isNotBlank() && captionSeen.add(streamId)) {
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
                     (dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=${Uri.encode(sid)}&streamId=${Uri.encode(streamId)}")
