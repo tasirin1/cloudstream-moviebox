@@ -171,7 +171,7 @@ def clean_id(v):
     if isinstance(v, (list, dict)):
         s = json.dumps(v, separators=(",", ":"), ensure_ascii=False)
     else:
-        s = java_str(v).strip(' \t\n\r\x0b\x0c')
+        s = java_str(v).strip()
     if not s or len(s.encode('utf-16-le')) // 2 > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
         return None
     return s
@@ -339,7 +339,7 @@ def main():
             if "deadline" in str(e):
                 raise
             continue
-        _india = __import__("re").compile(r"\b(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)\b")
+        _india = __import__("re").compile(r"(?<![A-Za-z0-9_])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9_])")
         def _allowed(x):
             _raw = java_str(x.get("title"))[:2000]
             if not _raw.strip():
@@ -371,7 +371,7 @@ def main():
             # load() throws otherwise), dubs need subjectId+lanName.
             if opt_int(cand.get("subjectType"), 1) not in (2, 7):
                 continue
-            if not (str(cand.get("title") or "").strip() or str(cand.get("name") or "").strip()):
+            if not (java_str(cand.get("title")).strip() or java_str(cand.get("name")).strip()):
                 continue
             if clean_id(cand.get("subjectId")) != clean_id(s.get("subjectId")):
                 continue
@@ -384,7 +384,7 @@ def main():
                         continue
                     if _k in _by:
                         _m = dict(_by[_k])
-                        if not str(_m.get("lanName") or "").strip() and str(d.get("lanName") or "").strip():
+                        if not java_str(_m.get("lanName")).strip() and java_str(d.get("lanName")).strip():
                             _m["lanName"] = d.get("lanName")
                         if opt_bool(d.get("original")):
                             _m["original"] = True
@@ -409,7 +409,7 @@ def main():
                 if len(cand_dubs) >= 7:
                     break
             if any(clean_id(x.get("subjectId")) in _seen_d
-                   and (str(x.get("lanName") or "").strip() or opt_bool(x.get("original")))
+                   and (java_str(x.get("lanName")).strip() or opt_bool(x.get("original")))
                    for x in dicts(cand.get("dubs"))):
                 sid, det, dubs = clean_id(s.get("subjectId")), cand, cand_dubs
                 break
@@ -442,20 +442,23 @@ def main():
                 and java_str(i.get("title")).strip()]
     valid = _valid_rows(rows)
     _page = 1
-    while not valid and _page < 10 and opt_bool((res.get("pager") or {}).get("hasMore")):
+    def _pager(r):
+        return r.get("pager") if isinstance(r.get("pager"), dict) else {}
+    while (not any(_decode(i)[0] == 1 for i in valid) and _page < 10
+           and opt_bool(_pager(res).get("hasMore"))):
         _page += 1
         res = data_of(request(f"/wefeed-mobile-bff/subject-api/resource?subjectId={qsid}&se=1&ep=1&page={_page}"))
         rows = dicts(res.get("list"))
-        valid = _valid_rows(rows)
+        valid += _valid_rows(rows)
     check(valid, f"resource list has no valid se/ep/title rows ({len(rows)} rows)")
-    pager = res.get("pager") if isinstance(res.get("pager"), dict) else {}
+    pager = _pager(res)
     if "hasMore" not in pager:
         print("WARN: pager.hasMore missing; provider stops paging at page 1")
     check(any(_decode(i)[0] == 1 for i in valid), "no season-1 episode title rows")
-    if opt_bool(pager.get("hasMore")):
-        res2 = data_of(request(f"/wefeed-mobile-bff/subject-api/resource?subjectId={qsid}&se=1&ep=1&page=2"))
+    if opt_bool(pager.get("hasMore")) and _page < 10:
+        res2 = data_of(request(f"/wefeed-mobile-bff/subject-api/resource?subjectId={qsid}&se=1&ep=1&page={_page + 1}"))
         if not dicts(res2.get("list")):
-            print("WARN: pager hasMore=true but page 2 empty")
+            print(f"WARN: pager hasMore=true but page {_page + 1} empty")
     # Season-info is the foundation of the episode list. Mirror the
     # provider: se defaults to 1, out-of-range seasons are skipped,
     # maxEp may be 0; require at least one usable season.
@@ -485,7 +488,7 @@ def main():
     except Exception as e:
         raise SystemExit(f"FAIL: recommend endpoint: {type(e).__name__}: {e}")
     import re as _re
-    india = _re.compile(r"\b(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)\b")
+    india = _re.compile(r"(?<![A-Za-z0-9_])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9_])")
     def _s(v):
         return java_str(v)
     usable = [i for i in items if clean_id(i.get("id"))

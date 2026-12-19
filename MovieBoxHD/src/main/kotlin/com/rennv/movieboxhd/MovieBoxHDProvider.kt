@@ -599,7 +599,7 @@ class MovieBoxHDProvider : MainAPI() {
 
         // hasNext from the raw page size: a full page that filters down to
         // empty must not stop pagination.
-        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = raw.distinctBy { it.optString("subjectId").ifBlank { "t:" + it.optString("title").ifBlank { it.optString("name") } } }.size >= 20)
+        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = raw.mapIndexed { i, it -> it.optString("subjectId").ifBlank { it.optString("title").ifBlank { it.optString("name") }.ifBlank { "#$i" }.let { t -> "t:$t" } } }.distinct().size >= 20)
     }
 
     override suspend fun search(query: String, page: Int): SearchResponseList {
@@ -609,7 +609,7 @@ class MovieBoxHDProvider : MainAPI() {
         val raw = subjectsOf(dataOf("/wefeed-mobile-bff/subject-api/search/v2", "POST", body))
         val list = raw.asSequence().mapNotNull { it.toSearchResponse(filterContent = true) }
             .distinctBy { it.url }.take(200).toList()
-        return list.toNewSearchResponseList(hasNext = raw.distinctBy { it.optString("subjectId").ifBlank { "t:" + it.optString("title").ifBlank { it.optString("name") } } }.size >= 20)
+        return list.toNewSearchResponseList(hasNext = raw.mapIndexed { i, it -> it.optString("subjectId").ifBlank { it.optString("title").ifBlank { it.optString("name") }.ifBlank { "#$i" }.let { t -> "t:$t" } } }.distinct().size >= 20)
     }
 
     override suspend fun load(url: String): LoadResponse {
@@ -877,7 +877,7 @@ class MovieBoxHDProvider : MainAPI() {
             if (!inside.contains(":") || inside.any { it !in "0123456789abcdefABCDEF:." }) return false
             if (inside.split(":").any { g -> if (g.contains(".")) g.split(".").any { it.length > 3 } else g.length > 4 }) return false
             if (inside.count { it == ':' } < 2 && !inside.contains("::")) return false
-            if (inside.contains(":::") || inside.startsWith(":") && !inside.startsWith("::") ||
+            if (inside.indexOf("::") != inside.lastIndexOf("::") || inside.contains(":::") || inside.startsWith(":") && !inside.startsWith("::") ||
                 inside.endsWith(":") && !inside.endsWith("::")) return false
             var low6 = inside.lowercase(Locale.ROOT)
             low6 = low6.split(":").joinToString(":") { g ->
@@ -938,7 +938,10 @@ class MovieBoxHDProvider : MainAPI() {
                 if (expanded.size == 8) {
                     if (expanded.all { it == 0 }) return false
                     if (expanded.take(7).all { it == 0 } && expanded[7] == 1) return false
-                    if (expanded.take(6).all { it == 0 }) {
+                    val mappedExp = expanded.take(5).all { it == 0 } && expanded[5] == 0xffff
+                    val translatedExp = expanded.take(4).all { it == 0 } &&
+                        expanded[4] == 0xffff && expanded[5] == 0
+                    if (expanded.take(6).all { it == 0 } || mappedExp || translatedExp) {
                         val o1 = expanded[6] shr 8; val o2 = expanded[6] and 255
                         if (o1 in listOf(0, 10, 127) || (o1 == 172 && o2 in 16..31) ||
                             (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254) ||
@@ -1060,7 +1063,10 @@ class MovieBoxHDProvider : MainAPI() {
                             ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { val u = it.optString("url"); isPlayableUrl(u) && u !in seenSubs } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
                             ?.optJSONArray("extCaptions")?.objects(500)
-                        ?: emptyList()).also { if (it.isNotEmpty()) captionLinkSeen.add(sid to link) }
+                        ?: emptyList()).also { caps ->
+                            if (caps.any { val u = it.optString("url"); isPlayableUrl(u) && u !in seenSubs })
+                                captionLinkSeen.add(sid to link)
+                        }
                         .forEach { if (++captionScanned <= 5000) captionCallback(it, subtitleCallback, seenSubs) }
                 }
             }

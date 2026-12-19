@@ -114,6 +114,24 @@ def json_depth_ok(raw):
     return True
 
 
+def java_str(v):
+    # Mirror JSONObject.optString numeric coercion (Java Double.toString).
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        if -2**63 <= v < 2**63:
+            return str(v)
+        try:
+            return _java_float(float(v))
+        except OverflowError:
+            return "Infinity" if v > 0 else "-Infinity"
+    if isinstance(v, float):
+        return _java_float(v)
+    if isinstance(v, (list, dict)):
+        return json.dumps(v, separators=(",", ":"), ensure_ascii=False)
+    return v if isinstance(v, str) else ""
+
+
 def clean_id(v):
     if v is None:
         return None
@@ -129,7 +147,7 @@ def clean_id(v):
         except OverflowError:
             s = "Infinity" if v > 0 else "-Infinity"
     else:
-        s = str(v).strip(' \t\n\r\x0b\x0c')
+        s = str(v).strip()
     if not s or len(s.encode('utf-16-le')) // 2 > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
         return None
     return s
@@ -284,7 +302,7 @@ def playable(url):
             return False
         if inside.count(":") < 2 and "::" not in inside:
             return False
-        if ":::" in inside or (inside.startswith(":") and not inside.startswith("::")) or \
+        if inside.count("::") > 1 or ":::" in inside or (inside.startswith(":") and not inside.startswith("::")) or \
            (inside.endswith(":") and not inside.endswith("::")):
             return False
         if any(len(g) > 4 if "." not in g else any(len(o) > 3 for o in g.split(".")) for g in inside.split(":")):
@@ -337,7 +355,9 @@ def playable(url):
                     return False
                 if all(v == 0 for v in _exp[:7]) and _exp[7] == 1:
                     return False
-                if all(v == 0 for v in _exp[:6]):
+                if all(v == 0 for v in _exp[:6]) or \
+                   (all(v == 0 for v in _exp[:5]) and _exp[5] == 0xffff) or \
+                   (all(v == 0 for v in _exp[:4]) and _exp[4] == 0xffff and _exp[5] == 0):
                     _o1, _o2 = _exp[6] >> 8, _exp[6] & 255
                     if _o1 in (0, 10, 127) or (_o1 == 172 and 16 <= _o2 <= 31) or \
                        (_o1 == 192 and _o2 == 168) or (_o1 == 169 and _o2 == 254) or \
@@ -358,10 +378,10 @@ def playable(url):
         host = authority.split(":")[0][:-1] if authority.split(":")[0].endswith(".") else authority.split(":")[0]
         if ":" in authority and (not authority.split(":", 1)[1].isdecimal() or len(authority.split(":", 1)[1].lstrip("0")) > 5 or not 1 <= int(authority.split(":", 1)[1].lstrip("0") or "0") <= 65535):
             return False
-        if not host or len(host) > 253 or "." not in host:
+        if not host or len(host.encode('utf-16-le')) // 2 > 253 or "." not in host:
             return False
         labels = host.split(".")
-        if any(len(lb) > 63 for lb in labels):
+        if any(len(lb.encode('utf-16-le')) // 2 > 63 for lb in labels):
             return False
         if any(not lb or lb.startswith("-") or lb.endswith("-") or
                any(not (c.isalpha() or c.isdecimal() or c == "-") for c in lb) for lb in labels):
@@ -453,9 +473,9 @@ def web_play(sid, se, ep):
     detail = detail if isinstance(detail, dict) else {}
     def _dp(o):
         v = (o or {}).get("detailUrl")
-        v = v if isinstance(v, str) else (str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else "")
+        v = java_str(v)
         seg = v[:2000].split("?")[0].split("#")[0].rstrip("/").split("/")[-1]
-        return seg if seg.strip() and len(seg) <= 500 else ""
+        return seg if seg.strip() and len(seg.encode('utf-16-le')) // 2 <= 500 else ""
     if not _dp(detail):
         try:
             _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}&detail=1")
