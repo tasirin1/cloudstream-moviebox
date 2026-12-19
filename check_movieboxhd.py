@@ -192,7 +192,7 @@ def opt_int(v, default=0):
             return -2**31
         try:
             _u = t[:-1] if t[-1:] in "fFdD" else t
-            f = float.fromhex(_u) if _u.lower().lstrip("+-").startswith("0x") else float(_u)
+            f = float.fromhex(_u) if _u.lower().lstrip("+-").startswith("0x") and "p" in _u.lower() else float(_u)
         except ValueError:
             return default
         if f != f:
@@ -428,7 +428,7 @@ def data_of(root, allow_subject=True):
             val = root.get(key)
             if isinstance(val, dict) and any(k in val and ktrim(java_str(val[k])) not in ("", "{}", "[]", "0", '[""]', "[{}]", '[{"subjectId":""}]') for k in _keys):
                 val = dict(val)
-                _subj = root.get("data") if val is root.get("subject") else root.get("subject")
+                _subj = root.get("data") if key == "subject" else root.get("subject")
                 if isinstance(_subj, dict) and _subj is not root.get(key):
                     for _k, _v in _subj.items():
                         if _k not in val or not ktrim(java_str(val[_k])) or java_str(val[_k]).replace(' ', '') in ("{}", "[]", "0", "null", "[{}]", '[{"subjectId":""}]', '{"url":""}') or (_k == 'cover' and not java_str(val[_k]).lower().startswith('http') and not (isinstance(val[_k], dict) and java_str(val[_k].get('url')).lower().startswith('http'))):

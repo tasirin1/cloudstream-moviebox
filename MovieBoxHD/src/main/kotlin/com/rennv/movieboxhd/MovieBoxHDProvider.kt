@@ -407,7 +407,8 @@ class MovieBoxHDProvider : MainAPI() {
             when {
                 t.startsWith("4k") || t.startsWith("uhd") -> 2160
                 t.startsWith("8k") -> 4320
-                t.startsWith("fhd") -> 1080
+                t.startsWith("2k") || t.startsWith("qhd") || t.startsWith("wqhd") -> 1440
+                t.startsWith("fhd") || t.startsWith("fullhd") -> 1080
                 t.startsWith("hd") && !t.startsWith("hdr") -> 720
                 t.startsWith("sd") && !t.startsWith("sdr") -> 480
                 else -> Regex("(\\d{3,4})p").find(t)?.groupValues?.get(1)?.toIntOrNull()
@@ -490,7 +491,7 @@ class MovieBoxHDProvider : MainAPI() {
                 if (esc) esc = false else if (ch == '\\') esc = true else if (ch == quote) inStr = false
             } else when (ch) {
                 '"' -> { inStr = true; quote = ch }
-                '\'' -> { var j = i - 2; while (j >= 0 && text[j] in " \t\n\r") j--; if (j >= 0 && text[j] in ":,[{") { inStr = true; quote = ch } }
+                '\'' -> { var j = i - 2; while (j >= 0 && text[j] in " \t\n\r") j--; if (j >= 0 && text[j] in ":,[{=") { inStr = true; quote = ch } }
                 '{', '[' -> if (++depth > 100) return false
                 '}', ']' -> depth--
             }
@@ -504,7 +505,7 @@ class MovieBoxHDProvider : MainAPI() {
     private fun subjectsWithRaw(node: JSONObject?): Pair<List<JSONObject>, Int> {
         node ?: return emptyList<JSONObject>() to 0
         val out = mutableListOf<JSONObject>()
-        var maxField = 0; var fieldTotal = 0
+        var maxField = 0; var fieldTotal = 0; var resultsTotal = 0
         fun addAll(arr: JSONArray?) {
             if (arr == null || out.size >= 5000) return
             maxField = maxOf(maxField, arr.length()); fieldTotal += arr.length()
@@ -517,7 +518,7 @@ class MovieBoxHDProvider : MainAPI() {
         addAll(node.optJSONArray("subjects"))
         addAll(node.optJSONArray("items"))
         if (out.size < 5000) node.optJSONArray("results")?.objects()?.forEach { r ->
-            addAll(r.optJSONArray("subjects"))
+            val _before = fieldTotal; addAll(r.optJSONArray("subjects")); resultsTotal += fieldTotal - _before
         }
         // Dedup across merged fields, filling blanks from later copies.
         val byId = linkedMapOf<String, JSONObject>()
@@ -546,7 +547,7 @@ class MovieBoxHDProvider : MainAPI() {
                 }
             }
         }
-        return ordered to maxOf(ordered.size, maxField, if (fieldTotal > maxField && ordered.size >= 10) fieldTotal else 0)
+        return ordered to maxOf(ordered.size, maxField, if (resultsTotal > 0) resultsTotal else 0)
     }
 
     private fun JSONArray.objects(limit: Int = 10000): List<JSONObject> =
@@ -583,7 +584,7 @@ class MovieBoxHDProvider : MainAPI() {
 
     private fun JSONObject.toSearchResponse(onlyType: TvType? = null, filterContent: Boolean = true, strictWestern: Boolean = false): SearchResponse? {
         val id = cleanId(optString("subjectId")) ?: return null
-        val title = optString("title").trim().ifBlank { optString("name").trim() }.take(500).takeIf { it.isNotBlank() } ?: return null
+        val title = optString("title").trim().takeIf { it != "null" }.orEmpty().ifBlank { optString("name").trim().takeIf { it != "null" }.orEmpty() }.take(500).takeIf { it.isNotBlank() } ?: return null
         if (filterContent && !allowedContent(strictWestern)) return null
         val type = if (optInt("subjectType", 1) in listOf(2, 7) || optString("subjectType").contains("serie", true) || optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) }) TvType.TvSeries else TvType.Movie
         if (onlyType != null && type != onlyType) return null
@@ -622,7 +623,7 @@ class MovieBoxHDProvider : MainAPI() {
         }
         recById.values.asSequence().mapNotNull { item ->
             val rid = cleanId(item.optString("id"))?.takeIf { it != id && seenRec.add(it) } ?: return@mapNotNull null
-            val rname = item.optString("name").trim().take(20000).ifBlank { item.optString("title").trim().take(20000) }.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val rname = item.optString("name").trim().take(20000).takeIf { it != "null" }.orEmpty().ifBlank { item.optString("title").trim().take(20000).takeIf { it != "null" }.orEmpty() }.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             // Recommendations obey the same content filter as home/search.
             val probe = JSONObject().put("title", rname)
                 .put("countryName", item.optString("countryName"))
@@ -712,9 +713,9 @@ class MovieBoxHDProvider : MainAPI() {
         dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")?.also { altDetail = it }?.let { alt ->
             val ks = alt.keys()
             while (ks.hasNext()) { val k = ks.next()
-                if (!data.has(k) || data.optString(k).isBlank() || data.optString(k).trim() in listOf("{}", "[]", "0", "null", "{\"url\":\"\"}", "[{}]") || (k == "cover" && !validHttpUrl(data.optString(k)) && !validHttpUrl(data.optJSONObject(k)?.optString("url") ?: ""))) data.put(k, alt.opt(k)) }
+                if (!data.has(k) || data.optString(k).isBlank() || data.optString(k).trim().replace(" ", "") in listOf("{}", "[]", "0", "null", "{\"url\":\"\"}", "[{}]", "[{\"subjectId\":\"\"}]") || (k == "cover" && !validHttpUrl(data.optString(k)) && !validHttpUrl(data.optJSONObject(k)?.optString("url") ?: ""))) data.put(k, alt.opt(k)) }
         }
-        val titleRaw = data.optString("title").trim().ifBlank { data.optString("name").trim() }.take(1000)
+        val titleRaw = data.optString("title").trim().takeIf { it != "null" }.orEmpty().ifBlank { data.optString("name").trim().takeIf { it != "null" }.orEmpty() }.take(1000)
         // Strip a trailing " [tag]" only; "[REC]" is a real title.
         val trimmedTitle = titleRaw.trim()
         val title = (if (trimmedTitle.endsWith("]") && trimmedTitle.contains(" ["))
@@ -1201,7 +1202,7 @@ class MovieBoxHDProvider : MainAPI() {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
             val streams = ((play.optJSONArray("streams")?.objects() ?: emptyList()) +
                 (play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()))
-                .filter { isPlayableUrl(it.optString("url")) }.distinctBy { listOf(it.optString("url"), it.optString("signCookie")) }.take(2000).groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
+                .filter { isPlayableUrl(it.optString("url")) }.distinctBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }.take(2000).groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
                 .values.map { group ->
                     val best = group.maxBy { st ->
                         qualityOf(st.optString("resolutions"))
@@ -1354,7 +1355,7 @@ class MovieBoxHDProvider : MainAPI() {
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             var webCount = 0
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()
-                ?.filter { isPlayableUrl(it.optString("url")) }?.distinctBy { listOf(it.optString("url"), it.optString("signCookie")) }?.take(2000)?.groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
+                ?.filter { isPlayableUrl(it.optString("url")) }?.distinctBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }?.take(2000)?.groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
                 ?.values?.map { g -> g.maxBy { st -> qualityOf(st.optString("resolutions")) } }
                 ?.forEach { stream ->
                 if (webCount >= 30) return@forEach
