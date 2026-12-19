@@ -112,6 +112,7 @@ class MovieBoxProvider : MainAPI() {
         @Volatile private var bootstrapTriedGen = -1
         @Volatile private var bootstrapFailedAt = 0L
         @Volatile private var bootstrapFailedGen = -1
+        @Volatile private var bootstrapRoundGen = -1
         @Volatile private var identityGen = 0
         @Volatile private var bearerGen = -1
 
@@ -252,6 +253,7 @@ class MovieBoxProvider : MainAPI() {
             // lock rotation writes under, and the token is only used
             // when it was earned by this exact identity generation.
             val (gen, info, authToken) = synchronized(identityLock) {
+                if (bootstrap) bootstrapRoundGen = identityGen
                 Triple(identityGen, clientInfo,
                     if (!bootstrap && bearerGen == identityGen) bearer else null)
             }
@@ -375,11 +377,11 @@ class MovieBoxProvider : MainAPI() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                bootstrapFailedGen = identityGen
+                bootstrapFailedGen = bootstrapRoundGen
                 bootstrapFailedAt = System.currentTimeMillis()
                 throw e
             }
-            bootstrapTriedGen = identityGen
+            bootstrapTriedGen = bootstrapRoundGen
             synchronized(identityLock) {
                 if (bearerGen == identityGen) bearer else null
             }
@@ -495,7 +497,7 @@ class MovieBoxProvider : MainAPI() {
             headers = mapOf("User-Agent" to "Mozilla/5.0"),
         ).body.stringCapped()
         val seenRec = mutableSetOf<String>()
-        JSONObject(text).optJSONObject("data")?.optJSONArray("movieItems")?.objects()?.take(50)?.mapNotNull { item ->
+        JSONObject(text).optJSONObject("data")?.optJSONArray("movieItems")?.objects()?.mapNotNull { item ->
             val rid = item.optString("id").takeIf { it.isNotBlank() && it != id && it !in seenRec } ?: return@mapNotNull null
             val rname = item.optString("name").trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
             // Recommendations obey the same content filter as home/search.
@@ -518,7 +520,7 @@ class MovieBoxProvider : MainAPI() {
                 this.posterUrl = poster
                 this.year = ryear
             }
-        } ?: emptyList()
+        }?.take(50) ?: emptyList()
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -590,12 +592,12 @@ class MovieBoxProvider : MainAPI() {
         val score = data.optString("imdbRatingValue").toDoubleOrNull()
             ?.takeIf { it in 0.0..10.0 }?.let { Score.from10(it.toString()) }
         val actors = data.optJSONArray("staffList")?.objects()
-            ?.filter { it.optInt("staffType") == 1 }?.take(100)
+            ?.filter { it.optInt("staffType") == 1 }
             ?.mapNotNull { staff ->
                 staff.optString("name").takeIf { it.isNotBlank() }?.let { n ->
                     ActorData(Actor(n, staff.optString("avatarUrl").takeIf { it.startsWith("http://") || it.startsWith("https://") }), roleString = staff.optString("character"))
                 }
-            }?.distinctBy { it.actor.name } ?: emptyList()
+            }?.distinctBy { it.actor.name }?.take(100) ?: emptyList()
         val recommendations = fetchRecommendations(id)
 
         if (!isSeries) {
@@ -614,6 +616,10 @@ class MovieBoxProvider : MainAPI() {
         // Series: seasons come from season-info, one call per dub (language variant).
         // Cap dub variants too: total episodes are bounded below, but
         // each dub is also a season-info request.
+        if ((data.optJSONArray("dubs")?.length() ?: 0) == 0) {
+            dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")
+                ?.optJSONArray("dubs")?.let { if (it.length() > 0) data.put("dubs", it) }
+        }
         val subjectIds = mutableListOf(id)
         val dubNames = mutableMapOf<String, String>()
         data.optJSONArray("dubs")?.objects()?.forEach { dub ->
@@ -668,11 +674,15 @@ class MovieBoxProvider : MainAPI() {
             if (episodes.size >= 10000) break
             val seasons = dataOfOrNull("/wefeed-mobile-bff/subject-api/season-info?subjectId=${Uri.encode(sid)}")
                 ?.optJSONArray("seasons")?.objects() ?: continue
-            for (season in seasons.take(100)) {
+            var seasonCount = 0
+            for (season in seasons) {
+                if (seasonCount >= 100) break
                 val se = season.optInt("se", 1)
                 // Bound server values AND the aggregate: per-field caps
                 // alone still allow 100 seasons x 5000 eps x N dubs.
                 if (se !in 1..100) continue
+                if (season.optInt("maxEp", 0) <= 0) continue
+                seasonCount++
                 if (episodes.size >= 10000) break
                 val maxEp = season.optInt("maxEp", 0).coerceIn(0, 10000)
                 for (ep in 1..maxEp) {
@@ -765,6 +775,9 @@ class MovieBoxProvider : MainAPI() {
     }
 
     private fun isPlayableUrl(url: String): Boolean {
+        if (url.length > 8192 || url.any { it.code <= 32 || it.code == 127 }) return false
+        val host = url.substringAfter("://", "").substringBefore("/").substringBefore("?").substringBefore("#")
+        if (host.isBlank() || !host.contains(".")) return false
         if (!url.startsWith("http://") && !url.startsWith("https://")) return false
         val u = url.lowercase(Locale.ROOT)
         // ponytail: drop known placeholder/ad clips; extend if log shows other markers
@@ -824,7 +837,7 @@ class MovieBoxProvider : MainAPI() {
                             ?.optJSONArray("extCaptions")?.objects()?.takeIf { list -> list.any { val u = it.optString("url"); u.startsWith("http://") || u.startsWith("https://") } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
                             ?.optJSONArray("extCaptions")?.objects()
-                        ?: emptyList()).take(50).forEach { captionCallback(it, subtitleCallback, seenSubs) }
+                        ?: emptyList()).forEach { captionCallback(it, subtitleCallback, seenSubs) }
                 }
             }
         }
@@ -870,8 +883,11 @@ class MovieBoxProvider : MainAPI() {
         val detailPath = detail?.optString("detailUrl").orEmpty()
             .substringBefore("?").substringBefore("#").trimEnd('/').substringAfterLast("/")
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
-            webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()?.take(30)?.forEach { stream ->
+            var webCount = 0
+            webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()?.forEach { stream ->
+                if (webCount >= 30) return@forEach
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
+                webCount++
                 // One file, one label: the highest listed resolution. Sending
                 // the same URL once per resolution only fakes quality choices.
                 val quality = stream.optString("resolutions").split(",")
@@ -929,7 +945,7 @@ class MovieBoxProvider : MainAPI() {
             chosen.take(100).forEach { item ->
                 // Captions count even when this item's link is a
                 // placeholder; a playable link may come from elsewhere.
-                item.optJSONArray("extCaptions")?.objects()?.take(50)?.forEach { captionCallback(it, subtitleCallback, seenSubs) }
+                item.optJSONArray("extCaptions")?.objects()?.forEach { captionCallback(it, subtitleCallback, seenSubs) }
                 val link = item.optString("resourceLink").takeIf { isPlayableUrl(it) }
                     ?: item.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
                 if (seenLinks.add(link)) {
@@ -957,7 +973,7 @@ class MovieBoxProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         seenSubs: MutableSet<String> = mutableSetOf(),
     ) {
-        val url = caption.optString("url").takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return
+        val url = caption.optString("url").takeIf { isPlayableUrl(it) } ?: return
         if (seenSubs.size >= 500 || !seenSubs.add(url)) return
         val lang = caption.optString("language")
             .ifBlank { caption.optString("lanName") }

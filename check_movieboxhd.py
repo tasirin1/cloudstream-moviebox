@@ -57,6 +57,8 @@ def absorb(x_user):
         token = json.loads(x_user).get("token")
     except Exception:
         return
+    if isinstance(token, bool): token = "true" if token else "false"
+    elif isinstance(token, (int, float)): token = str(int(token)) if float(token).is_integer() else repr(token)
     if isinstance(token, str) and token and len(token) <= 4096 and all(33 <= ord(c) <= 126 for c in token):
         bearer = token
 

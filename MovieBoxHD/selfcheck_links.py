@@ -58,6 +58,8 @@ def absorb(x_user):
         t = json.loads(x_user).get("token")
     except Exception:
         return
+    if isinstance(t, bool): t = "true" if t else "false"
+    elif isinstance(t, (int, float)): t = str(int(t)) if float(t).is_integer() else repr(t)
     if isinstance(t, str) and t and len(t) <= 4096 and all(33 <= ord(c) <= 126 for c in t):
         token[0] = t
 
@@ -233,9 +235,9 @@ def range_ok(url, headers=None, _depth=0):
                 if b"<MPD" not in body:
                     return False
                 blob = body + r.read(65536)
-                m = re.search(rb'''mediaPresentationDuration\s*=\s*["']PT(?:([0-9]+(?:\.[0-9]+)?)H)?(?:([0-9]+(?:\.[0-9]+)?)M)?(?:([0-9]+(?:\.[0-9]+)?)S)?["']''', blob)
+                m = re.search(rb'''mediaPresentationDuration\s*=\s*["']P(?:([0-9]+(?:\.[0-9]+)?)W)?(?:([0-9]+(?:\.[0-9]+)?)D)?(?:T(?:([0-9]+(?:\.[0-9]+)?)H)?(?:([0-9]+(?:\.[0-9]+)?)M)?(?:([0-9]+(?:\.[0-9]+)?)S)?)?["']''', blob)
                 if m and any(m.groups()):
-                    secs = float(m.group(1) or 0) * 3600 + float(m.group(2) or 0) * 60 + float(m.group(3) or 0)
+                    secs = float(m.group(1) or 0) * 604800 + float(m.group(2) or 0) * 86400 + float(m.group(3) or 0) * 3600 + float(m.group(4) or 0) * 60 + float(m.group(5) or 0)
                     return secs > 60
                 return b"mediaPresentationDuration" not in blob
             if any(t in ctype for t in ("text/html", "application/json", "text/plain", "xml")):
@@ -321,15 +323,15 @@ if __name__ == "__main__":
     # Same sources as provider detector path: resourceLink, url, and
     # downloadUrl (movie only, which SID is).
     real = []
-    for d in dicts(detail.get("resourceDetectors"))[:50]:
-        for r in dicts(d.get("resolutionList"))[:50]:
+    for d in dicts(detail.get("resourceDetectors")):
+        for r in dicts(d.get("resolutionList")):
             for key in ("resourceLink", "url"):
                 if playable(r.get(key)):
                     real.append(r[key])
                     break
         if playable(d.get("downloadUrl")):
             real.append(d["downloadUrl"])
-    real = list(dict.fromkeys(real))
+    real = list(dict.fromkeys(real))[:2500]
     check(real, "no real detector links")
     check(any(range_ok(u) for u in real[:10]), "no real link streamable")
     # Regression guard: mobile CDN 429s when a Referer header is attached.
