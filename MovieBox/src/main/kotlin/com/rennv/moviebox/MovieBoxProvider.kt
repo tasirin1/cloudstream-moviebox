@@ -925,7 +925,7 @@ class MovieBoxProvider : MainAPI() {
             return ((v + 59) / 60).takeIf { it in 1..100000 }?.toInt()
         }
         if (value.contains(":")) return null
-        return Regex("(\d+(?:\.\d+)?)").find(value)?.groupValues?.get(1)?.toDoubleOrNull()?.let { kotlin.math.ceil(it).toLong() }
+        return Regex("(\\d+(?:\\.\\d+)?)").find(value)?.groupValues?.get(1)?.toDoubleOrNull()?.let { kotlin.math.ceil(it).toLong() }
             ?.takeIf { it in 1..100000 }?.toInt()
     }
 
