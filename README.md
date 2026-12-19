@@ -62,12 +62,12 @@ python3 MovieBoxHD/selfcheck_links.py  # links are real media, not the bumper cl
 
 The provider signs every request against `api*.aoneroom.com/wefeed-mobile-bff`:
 
-- `x-client-token` = `md5(reverse(timestamp_ms))`
+- `x-client-token` = `<timestamp_ms>,<md5(reverse(timestamp_ms))>`
 - `x-tr-signature` = `hmac-md5(canonical_string, key)` base64, prefixed `ts|2|`
 - a guest bearer token comes back in the `x-user` response header of the first
   request and is reused for search / play-info / resource
 
-Canonical string fields: `METHOD \n accept \n content-type \n bodyLength \n ts \n md5(body) \n path?sorted-query`.
+Canonical string fields: `METHOD \n accept \n content-type \n bodyLength \n ts \n md5(first 102400 bytes of body) \n path?sorted-query`.
 
 Note: the signing key is **double base64 encoded** — decoding once gives 40 printable
 characters, the real HMAC key is the second decode (30 bytes).

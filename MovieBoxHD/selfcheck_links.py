@@ -145,7 +145,10 @@ def request(path, body=None, bootstrap=False):
                 with _OPENER.open(urllib.request.Request(url, data=b, headers=headers), timeout=30) as r:
                     absorb(r.headers.get("x-user"))
                     _raw = r.read(8_388_609)
-                    root = json.loads(_raw) if len(_raw) <= 8_388_608 else {}
+                    if len(_raw) > 8_388_608:
+                        errors.append(f"{host} body too large")
+                        continue
+                    root = json.loads(_raw)
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -191,13 +194,13 @@ def playable(url):
 
 
 def range_ok(url, headers=None, _depth=0):
-    req = urllib.request.Request(url, headers={"Range": "bytes=0-1023", **(headers or {})})
+    req = urllib.request.Request(url, headers={"Range": "bytes=0-65535", **(headers or {})})
     try:
         with guarded_open(req, timeout=30) as r:
             if r.status not in (200, 206):
                 return False
             ctype = (r.headers.get("Content-Type") or "").lower()
-            body = r.read(1024)
+            body = r.read(65536)
             if not body:
                 return False
             if "mpegurl" in ctype or url.split("?")[0].lower().endswith(".m3u8"):
@@ -252,7 +255,7 @@ def range_ok(url, headers=None, _depth=0):
 
 def web_play(sid, se, ep):
     root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}")
-    detail = root.get("data") if isinstance(root, dict) else None
+    detail = (root.get("data") or root.get("subject")) if isinstance(root, dict) else None
     detail = detail if isinstance(detail, dict) else {}
     # Same extraction as the provider: strip trailing slash, last segment,
     # drop any query suffix.
@@ -316,7 +319,7 @@ if __name__ == "__main__":
     # Control request afterwards separates that from a general rate limit.
     try:
         with guarded_open(urllib.request.Request(
-                real[0], headers={"Range": "bytes=0-1023", "Referer": HOSTS[0]}), timeout=30) as _r:
+                real[0], headers={"Range": "bytes=0-65535", "Referer": HOSTS[0]}), timeout=30) as _r:
             _r.read(1024)
     except urllib.error.HTTPError as e:
         if e.code == 429:
@@ -329,7 +332,7 @@ if __name__ == "__main__":
         # Provider only gets healthier if Referer stops being rejected.
         print("WARN: Referer no longer rejected; provider header policy can be revisited")
     _play_root = request(f"/wefeed-mobile-bff/subject-api/play-info?subjectId={SID}&se=0&ep=0")
-    play = _play_root.get("data") if isinstance(_play_root, dict) else None
+    play = (_play_root.get("data") or _play_root.get("subject")) if isinstance(_play_root, dict) else None
     play = play if isinstance(play, dict) else {}
     streams = dicts(play.get("streams"))
     if not any(playable(st.get("url")) for st in streams):

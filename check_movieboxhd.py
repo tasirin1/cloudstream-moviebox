@@ -161,7 +161,10 @@ def request(path_q, method="GET", body=None, bootstrap=False):
                 with _OPENER.open(req, timeout=20) as r:
                     absorb(r.headers.get("x-user"))
                     _raw = r.read(8_388_609)
-                    root = json.loads(_raw) if len(_raw) <= 8_388_608 else {}
+                    if len(_raw) > 8_388_608:
+                        errors.append(f"{host} body too large")
+                        continue
+                    root = json.loads(_raw)
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")

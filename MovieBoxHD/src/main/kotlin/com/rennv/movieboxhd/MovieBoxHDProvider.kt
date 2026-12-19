@@ -819,7 +819,7 @@ class MovieBoxHDProvider : MainAPI() {
                             ?.optJSONArray("extCaptions")?.objects()?.takeIf { list -> list.any { val u = it.optString("url"); u.startsWith("http://") || u.startsWith("https://") } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
                             ?.optJSONArray("extCaptions")?.objects()
-                        ?: emptyList()).forEach { captionCallback(it, subtitleCallback, seenSubs) }
+                        ?: emptyList()).take(50).forEach { captionCallback(it, subtitleCallback, seenSubs) }
                 }
             }
         }
