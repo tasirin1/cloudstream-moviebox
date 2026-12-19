@@ -44,7 +44,7 @@ def json_loads_strict(t):
             except Exception:
                 _qs = []
                 def _keep(m):
-                    _g=m.group(0); _qs.append(chr(34)+_g[1:-1].replace(chr(34),chr(92)+chr(34))+chr(34) if _g.startswith(chr(39)) else _g); return chr(34)+chr(0)+str(len(_qs)-1)+chr(0)+chr(34)
+                    _g=m.group(0); _qs.append(chr(34)+_g[1:-1].replace(chr(92)+chr(39),chr(39)).replace(chr(34),chr(92)+chr(34))+chr(34) if _g.startswith(chr(39)) else _g); return chr(34)+chr(0)+str(len(_qs)-1)+chr(0)+chr(34)
                 _t = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', _keep, t)
                 _u = re.sub(r'/\*.*?\*/', '', _t, flags=re.S)
                 _u = re.sub(r'([{,;]\s*)([A-Za-z_][\w]*)(\s*)[:=]', r'\1"\2"\3:', _u)
@@ -216,7 +216,7 @@ def json_depth_ok(raw):
     depth = 0; in_str = False; esc = False; quote = '"'
     text = raw.decode("utf-8", "ignore") if isinstance(raw, bytes) else str(raw)
     text = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
-    text = re.sub(r'(?m)^\s*//.*$', '', text)
+    text = re.sub(r'(?m)(^|[\s,{\[])//.*$', r'\1', text)
     for ch in text:
         if in_str:
             if esc: esc = False
@@ -434,7 +434,7 @@ def data_of(root, allow_subject=True):
                         if _k not in val or not ktrim(java_str(val[_k])) or java_str(val[_k]) in ("{}", "[]", "0", "[{}]", '[{"subjectId":""}]', '{"url":""}'):
                             val[_k] = _v
                 return val
-        for key in ("data", "subject"):
+        for key in ("subject", "data"):
             val = root.get(key)
             if isinstance(val, dict):
                 return val
@@ -466,7 +466,7 @@ def subjects_of(node):
         else:
             for key, val in o.items():
                 if key not in by_id[k] or by_id[k][key] is None or \
-                        (not ktrim(java_str(by_id[k][key])) or java_str(by_id[k][key]) in ('{}', '[]', '0', '0000') or (isinstance(by_id[k][key], dict) and not ktrim(java_str(by_id[k][key].get('url'))) and isinstance(val, dict) and ktrim(java_str(val.get('url')))) or (isinstance(by_id[k][key], list) and all(not ktrim(java_str(v)) or java_str(v) in ('{}', '{"url":""}', '{"subjectId":""}') for v in by_id[k][key]))) and java_str(val) not in ('', '{}', '[]'):
+                        (not ktrim(java_str(by_id[k][key])) or java_str(by_id[k][key]) in ('{}', '[]', '0', '0000') or (isinstance(by_id[k][key], dict) and not ktrim(java_str(by_id[k][key].get('url'))) and (isinstance(val, dict) and ktrim(java_str(val.get('url')))) or java_str(val).startswith('http')) or (isinstance(by_id[k][key], list) and all(not ktrim(java_str(v)) or java_str(v) in ('{}', '{"url":""}', '{"subjectId":""}') for v in by_id[k][key]))) and java_str(val) not in ('', '{}', '[]'):
                     by_id[k][key] = val
     return order
 
@@ -624,7 +624,7 @@ def main():
     usable_seasons = [x for x in seasons
                       if 1 <= opt_int(x.get("se"), 1) <= 100 and opt_int(x.get("maxEp")) > 0]
     if not usable_seasons:
-        for _dub in dicts(det.get("dubs"))[:7]:
+        for _dub in sorted({clean_id(_d.get('subjectId')): _d for _d in dicts(det.get('dubs')) if clean_id(_d.get('subjectId'))}.values(), key=lambda _d: not opt_bool(_d.get('original')))[:7]:
             _dsid = clean_id(_dub.get("subjectId"))
             if not _dsid:
                 continue

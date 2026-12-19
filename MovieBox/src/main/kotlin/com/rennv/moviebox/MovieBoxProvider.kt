@@ -405,11 +405,11 @@ class MovieBoxProvider : MainAPI() {
         raw.trim().trim('[', ']').take(200).split(',', ';', '|', ' ', '/').mapNotNull { tok ->
             val t = tok.trim().lowercase(Locale.ROOT)
             when {
-                t == "4k" || t == "uhd" -> 2160
-                t == "8k" -> 4320
-                t == "fhd" -> 1080
-                t == "hd" -> 720
-                t == "sd" -> 480
+                t.startsWith("4k") || t.startsWith("uhd") -> 2160
+                t.startsWith("8k") -> 4320
+                t.startsWith("fhd") -> 1080
+                t.startsWith("hd") -> 720
+                t.startsWith("sd") -> 480
                 else -> Regex("(\\d{3,4})p").find(t)?.groupValues?.get(1)?.toIntOrNull()
                     ?: t.substringAfter("x").toIntOrNull()
                     ?: t.toIntOrNull()
@@ -489,7 +489,7 @@ class MovieBoxProvider : MainAPI() {
                 if (esc) esc = false else if (ch == '\\') esc = true else if (ch == quote) inStr = false
             } else when (ch) {
                 '"' -> { inStr = true; quote = ch }
-                '\'' -> if (i >= 2 && text[i - 2] in ":,[{") { inStr = true; quote = ch }
+                '\'' -> if ((i >= 1 && text[i - 1] in "{[") || (i >= 2 && text[i - 2] in ":,[{")) { inStr = true; quote = ch }
                 '{', '[' -> if (++depth > 100) return false
                 '}', ']' -> depth--
             }
@@ -529,6 +529,7 @@ class MovieBoxProvider : MainAPI() {
                     val key = keys.next()
                     if (!prev.has(key) || prev.isNull(key) ||
                         ((prev.optString(key).isBlank() || prev.optString(key) in listOf("{}", "[]", "0", "0000") ||
+                            (key == "cover" && !validHttpUrl(prev.optString(key)) && !validHttpUrl(prev.optJSONObject(key)?.optString("url") ?: "")) ||
                             prev.optJSONObject(key)?.let { obj ->
                                 obj.optString("url").isBlank() &&
                                     (o.optJSONObject(key)?.optString("url")?.isNotBlank() == true || o.optString(key).startsWith("http"))
@@ -542,7 +543,7 @@ class MovieBoxProvider : MainAPI() {
                 }
             }
         }
-        return ordered to out.size
+        return ordered to out.mapNotNull { cleanId(it.optString("subjectId")) }.distinct().size.coerceAtLeast(ordered.size)
     }
 
     private fun JSONArray.objects(limit: Int = 10000): List<JSONObject> =
@@ -612,7 +613,7 @@ class MovieBoxProvider : MainAPI() {
             val prev = recById[k]
             if (prev == null) recById[k] = item else {
                 listOf("name", "title", "countryName", "genre", "cover", "tag", "subjectType").forEach { f ->
-                    if ((prev.optString(f).isBlank() || prev.optString(f) in listOf("0", "{\"url\":\"\"}")) && item.optString(f).isNotBlank()) prev.put(f, item.opt(f))
+                    if ((prev.optString(f).isBlank() || prev.optString(f) in listOf("0", "{\"url\":\"\"}") || (f == "cover" && !validHttpUrl(prev.optString(f)) && !validHttpUrl(prev.optJSONObject(f)?.optString("url") ?: ""))) && item.optString(f).isNotBlank()) prev.put(f, item.opt(f))
                 }
             }
         }
@@ -626,7 +627,7 @@ class MovieBoxProvider : MainAPI() {
             if (!probe.allowedContent()) return@mapNotNull null
             val st = item.optString("subjectType")
             val type = if (item.optInt("subjectType", 1) in listOf(2, 7) ||
-                st.contains("serie", ignoreCase = true) || st.equals("tv", true) || st.equals("tvseries", true) || st.equals("tv_series", true))
+                st.contains("serie", ignoreCase = true) || st.equals("tv", true) || st.equals("tvseries", true) || st.equals("tv_series", true) || st.equals("tv series", true))
                 TvType.TvSeries else TvType.Movie
             val poster = item.optString("cover").takeIf { validHttpUrl(it) } ?: item.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) }
             val ryear = yearRegex.find(item.optString("tag").take(500))?.value?.toIntOrNull()
@@ -1403,7 +1404,7 @@ class MovieBoxProvider : MainAPI() {
         for (sid in resourceSids) {
             val list = mutableListOf<JSONObject>()
             var resPage = 1
-            while (resPage <= 10) {
+            while (resPage <= 10 && list.size < 10000) {
                 val resData = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(sid)}&se=$season&ep=$episode&page=$resPage") ?: break
                 list += resData.optJSONArray("list")?.objects().orEmpty().take(10000 - list.size)
                 if (resData.optJSONObject("pager")?.optBoolean("hasMore", false) != true) break
