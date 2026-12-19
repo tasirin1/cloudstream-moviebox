@@ -510,7 +510,7 @@ class MovieBoxHDProvider : MainAPI() {
                 val se = item.optInt("se", 0)
                 val ep = item.optInt("ep", 0)
                 val t = item.optString("title").takeIf { it.isNotBlank() } ?: return@forEach
-                if (se > 0 && ep > 0) epTitles.putIfAbsent("$se|$ep", t)
+                if (se > 0 && ep > 0 && "$se|$ep" !in epTitles) epTitles["$se|$ep"] = t
             }
             if (res.optJSONObject("pager")?.optBoolean("hasMore") != true) break
             page++
