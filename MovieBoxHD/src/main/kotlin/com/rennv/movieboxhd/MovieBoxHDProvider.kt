@@ -1499,7 +1499,7 @@ class MovieBoxHDProvider : MainAPI() {
 
     private suspend fun newSignedStream(url: String, quality: Int, signCookie: String, dub: String = "") = newExtractorLink(
         source = name,
-        name = "$name stream ${if (quality in 1..4320) "${quality}p" else ""}$dub".trim(),
+        name = "$name stream ${if (quality in 1..4320) "${quality}p" else "auto"}$dub".trim(),
         url = url,
         type = linkTypeOf(url, infer = true),
     ) {
