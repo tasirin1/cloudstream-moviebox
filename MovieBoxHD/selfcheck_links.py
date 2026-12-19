@@ -52,8 +52,10 @@ def json_loads_strict(t):
                 obj, _ = json.JSONDecoder(parse_constant=_reject_const).raw_decode(t.lstrip().replace("'", chr(34)))
                 return obj
             except Exception:
-                _u = re.sub(r'([{,]\s*)([A-Za-z_][\w]*)(\s*:)', r'\1"\2"\3', t)
-                _u = re.sub(r':\s*([A-Za-z_][\w :/.\-]*?)(\s*[,}])', r': "\1"\2', _u)
+                _u = re.sub(r'/\*.*?\*/', '', t, flags=re.S)
+                _u = re.sub(r'([{,;]\s*)([A-Za-z_][\w]*)(\s*[:=])', r'\1"\2"\3', _u)
+                _u = re.sub(r',\s*([}\]])', r'\1', _u.replace(';', ',').replace('=', ':'))
+                _u = re.sub(r':\s*([A-Za-z_][\w :/.\-@+]*?)(\s*[,}])', r': "\1"\2', _u)
                 obj, _ = json.JSONDecoder(parse_constant=_reject_const).raw_decode(_u.lstrip())
                 return obj
 
@@ -726,7 +728,7 @@ if __name__ == "__main__":
     real = []
     _scanned = 0
     for d in dicts(detail.get("resourceDetectors")):
-        if _scanned >= 20000 and real:
+        if _scanned >= 20000:
             break
         for r in dicts(d.get("resolutionList")):
             _scanned += 1
@@ -807,6 +809,6 @@ if __name__ == "__main__":
     except Exception as e:
         raise SystemExit(f"FAIL: series H5 webPlay: {type(e).__name__}: {e}")
     check(web_streams, "series H5 returned no playable stream")
-    check(any(range_ok(st["url"], {"Referer": f"{WEB}/", **({"Cookie": java_str(st.get("signCookie"))} if java_str(st.get("signCookie")).strip() else {})}) for st in web_streams),
+    check(any(range_ok(st["url"], {"Referer": f"{WEB}/", **({"Cookie": java_str(st.get("signCookie"))} if java_str(st.get("signCookie")).strip() and len(java_str(st.get("signCookie"))) <= 4096 and all(ord(c) == 9 or 32 <= ord(c) <= 126 for c in java_str(st.get("signCookie"))) else {})}) for st in web_streams),
           "series stream not streamable with Referer")
     print(f"OK: {len(real)} movie links, series H5 streamable, {bumper_note}")

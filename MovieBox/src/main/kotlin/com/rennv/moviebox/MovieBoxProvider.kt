@@ -403,7 +403,7 @@ class MovieBoxProvider : MainAPI() {
 
     private fun pickData(root: JSONObject): JSONObject? {
         val usableKeys = listOf("subjectList", "subjects", "items", "results", "title", "name", "streams", "resourceDetectors", "dubs", "detailUrl", "movieItems", "extCaptions", "data", "list", "pager", "seasons")
-        return root.optJSONObject("data")?.takeIf { d -> usableKeys.any { d.has(it) && d.optString(it).isNotBlank() && d.optString(it) !in listOf("{}", "[]", "0", "[\"\"]", "[{}]") } }
+        return root.optJSONObject("data")?.takeIf { d -> usableKeys.any { d.has(it) && d.optString(it).isNotBlank() && d.optString(it) !in listOf("{}", "[]", "0", "[\"\"]", "[{}]", "[{\"subjectId\":\"\"}]") } }
             ?: root.optJSONObject("subject") ?: root.optJSONObject("data")
     }
 
@@ -465,10 +465,9 @@ class MovieBoxProvider : MainAPI() {
 
     // ------------------------------------------------------------------ parse
 
-    private var lastSubjectsRaw = 0
-    private fun subjectsOf(node: JSONObject?): List<JSONObject> {
-        lastSubjectsRaw = 0
-        node ?: return emptyList()
+    private fun subjectsOf(node: JSONObject?): List<JSONObject> = subjectsWithRaw(node).first
+    private fun subjectsWithRaw(node: JSONObject?): Pair<List<JSONObject>, Int> {
+        node ?: return emptyList<JSONObject>() to 0
         val out = mutableListOf<JSONObject>()
         fun addAll(arr: JSONArray?) {
             if (arr == null || out.size >= 5000) return
@@ -509,8 +508,7 @@ class MovieBoxProvider : MainAPI() {
                 }
             }
         }
-        lastSubjectsRaw = out.size
-        return ordered
+        return ordered to out.size
     }
 
     private fun JSONArray.objects(limit: Int = 10000): List<JSONObject> =
@@ -625,8 +623,8 @@ class MovieBoxProvider : MainAPI() {
             else -> null
         }
         val strictWestern = kind == "ranking" && value == "5307082080063488480"
-        val raw = when (kind) {
-            "ranking" -> subjectsOf(
+        val (raw, rawCount) = when (kind) {
+            "ranking" -> subjectsWithRaw(
                 dataOf("/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=$value&page=$page&perPage=20")
             )
             else -> {
@@ -637,7 +635,7 @@ class MovieBoxProvider : MainAPI() {
                     .put("classify", "All").put("country", "All")
                     .put("year", "All").put("genre", "All").put("sort", "Latest")
                     .toString()
-                subjectsOf(dataOf("/wefeed-mobile-bff/subject-api/list", "POST", body))
+                subjectsWithRaw(dataOf("/wefeed-mobile-bff/subject-api/list", "POST", body))
             }
         }
         val sorted = if (kind == "list") raw.sortedByDescending { it.optString("releaseDate") } else raw
@@ -646,17 +644,17 @@ class MovieBoxProvider : MainAPI() {
 
         // hasNext from the raw page size: a full page that filters down to
         // empty must not stop pagination.
-        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = maxOf(raw.size, lastSubjectsRaw) >= 20)
+        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = maxOf(raw.size, rawCount) >= 20)
     }
 
     override suspend fun search(query: String, page: Int): SearchResponseList {
         val body = JSONObject()
             .put("page", page).put("perPage", 20).put("keyword", query)
             .toString()
-        val raw = subjectsOf(dataOf("/wefeed-mobile-bff/subject-api/search/v2", "POST", body))
+        val (raw, rawCount) = subjectsWithRaw(dataOf("/wefeed-mobile-bff/subject-api/search/v2", "POST", body))
         val list = raw.asSequence().mapNotNull { it.toSearchResponse(filterContent = true) }
             .distinctBy { it.url }.take(200).toList()
-        return list.toNewSearchResponseList(hasNext = maxOf(raw.size, lastSubjectsRaw) >= 20)
+        return list.toNewSearchResponseList(hasNext = maxOf(raw.size, rawCount) >= 20)
     }
 
     override suspend fun load(url: String): LoadResponse {
@@ -1169,7 +1167,7 @@ class MovieBoxProvider : MainAPI() {
                     val ids = group.map { it.optString("id") }.filter { it.isNotBlank() && it.length <= 200 }.distinct().take(3)
                     if ((best.optString("id").isBlank() || best.optString("id").length > 200) && ids.isNotEmpty())
                         best.put("id", ids.first())
-                    best.put("_altIds", ids.joinToString(","))
+                    best.put("_altIds", ids.joinToString("\u0001"))
                     best
                 }
             var streamCount = 0
@@ -1194,7 +1192,7 @@ class MovieBoxProvider : MainAPI() {
                 val streamId = stream.optString("id").takeIf { it.length <= 200 } ?: ""
                 val alreadySent = link != null && (link in seenLinks || link in seenSignedUrls)
                 val captionWorthy = (sentFresh || alreadySent) && link != null
-                val captionIds = (listOf(streamId) + stream.optString("_altIds").split(",")).filter { it.isNotBlank() }.distinct()
+                val captionIds = (listOf(streamId) + stream.optString("_altIds").split("\u0001")).filter { it.isNotBlank() }.distinct()
                 for (streamId in captionIds) {
                 if (captionWorthy && captionBudget > 0 &&
                     seenSubs.size < 500 && captionScanned < 5000 &&
@@ -1295,7 +1293,7 @@ class MovieBoxProvider : MainAPI() {
         // Dub labels first: webPlay/detector links below use them too.
         val resourceSids = linkedSetOf(id)
         val originalResourceSids = mutableSetOf<String>()
-        detail?.optJSONArray("dubs")?.objects()?.forEach { dub ->
+        detail?.optJSONArray("dubs")?.objects()?.sortedByDescending { it.optBoolean("original") }?.forEach { dub ->
             val sid = cleanId(dub.optString("subjectId")) ?: return@forEach
             if (sid !in resourceSids && resourceSids.size < 8)
                 resourceSids += sid
@@ -1326,7 +1324,7 @@ class MovieBoxProvider : MainAPI() {
                     .mapNotNull { it.trim().removeSuffix("p").removeSuffix("P").substringAfter("x").substringAfter("X").toIntOrNull()?.takeIf { q -> q in 1..4320 } }
                     .maxOrNull() ?: 0
                 // series H5 CDN needs movie-box.co Referer; api6 mobile CDN rejects it
-                val webCookieKey = stream.optString("signCookie").takeIf { it.isNotBlank() && it.length <= 4096 } ?: ""
+                val webCookieKey = stream.optString("signCookie").takeIf { it.isNotBlank() && it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } } ?: ""
                 if (if (webCookieKey.isNotBlank()) seenSignedLinks.add(link to webCookieKey) else seenLinks.add(link)) {
                     if (webCookieKey.isNotBlank()) seenSignedUrls += link
                     webCount++
@@ -1377,7 +1375,7 @@ class MovieBoxProvider : MainAPI() {
             var resPage = 1
             while (resPage <= 10) {
                 val resData = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(sid)}&se=$season&ep=$episode&page=$resPage") ?: break
-                list += resData.optJSONArray("list")?.objects().orEmpty()
+                list += resData.optJSONArray("list")?.objects().orEmpty().take(10000 - list.size)
                 if (resData.optJSONObject("pager")?.optBoolean("hasMore", false) != true) break
                 resPage++
             }

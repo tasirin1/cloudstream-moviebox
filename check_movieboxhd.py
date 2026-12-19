@@ -42,8 +42,10 @@ def json_loads_strict(t):
                 obj, _ = json.JSONDecoder(parse_constant=_reject_const).raw_decode(t.lstrip().replace("'", chr(34)))
                 return obj
             except Exception:
-                _u = re.sub(r'([{,]\s*)([A-Za-z_][\w]*)(\s*:)', r'\1"\2"\3', t)
-                _u = re.sub(r':\s*([A-Za-z_][\w :/.\-]*?)(\s*[,}])', r': "\1"\2', _u)
+                _u = re.sub(r'/\*.*?\*/', '', t, flags=re.S)
+                _u = re.sub(r'([{,;]\s*)([A-Za-z_][\w]*)(\s*[:=])', r'\1"\2"\3', _u)
+                _u = re.sub(r',\s*([}\]])', r'\1', _u.replace(';', ',').replace('=', ':'))
+                _u = re.sub(r':\s*([A-Za-z_][\w :/.\-@+]*?)(\s*[,}])', r': "\1"\2', _u)
                 obj, _ = json.JSONDecoder(parse_constant=_reject_const).raw_decode(_u.lstrip())
                 return obj
 
@@ -503,7 +505,7 @@ def main():
                 cand = data_of(_root)
                 if isinstance(_root, dict) and isinstance(_root.get("subject"), dict):
                     for _k, _v in _root["subject"].items():
-                        if _k not in cand or not ktrim(java_str(cand[_k])) or java_str(cand[_k]) in ("{}", "[]", "0"):
+                        if _k not in cand or not ktrim(java_str(cand[_k])) or java_str(cand[_k]) in ("{}", "[]", "0", "[{}]", '[{"subjectId":""}]', '{"url":""}'):
                             cand[_k] = _v
             except SystemExit as e:
                 if "deadline" in str(e):
@@ -542,7 +544,7 @@ def main():
             # Provider cap id+7 applies after dedup/self filtering.
             _seen_d = {clean_id(s.get("subjectId"))}
             cand_dubs = []
-            for _x in dicts(cand.get("dubs")):
+            for _x in sorted(dicts(cand.get("dubs")), key=lambda _d: not opt_bool(_d.get("original"))):
                 _dsid = clean_id(_x.get("subjectId")) or ""
                 if not _dsid or _dsid in _seen_d:
                     continue
