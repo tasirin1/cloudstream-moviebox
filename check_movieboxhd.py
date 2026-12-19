@@ -28,6 +28,18 @@ HOSTS = ["https://api6.aoneroom.com", "https://api5.aoneroom.com", "https://api4
 bearer = None
 client_info = None
 
+def read_capped(r, n):
+    out = b""
+    while len(out) < n:
+        if DEADLINE and time.monotonic() > DEADLINE:
+            raise SystemExit("FAIL: deadline exceeded while reading body")
+        chunk = r.read(min(65536, n - len(out)))
+        if not chunk:
+            break
+        out += chunk
+    return out
+
+
 def check(cond, msg):
     if not cond:
         raise SystemExit(f"FAIL: {msg}")
@@ -159,7 +171,7 @@ def clean_id(v):
     if isinstance(v, (list, dict)):
         s = json.dumps(v, separators=(",", ":"), ensure_ascii=False)
     else:
-        s = java_str(v).strip()
+        s = java_str(v).strip(' \t\n\r\x0b\x0c')
     if not s or len(s.encode('utf-16-le')) // 2 > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
         return None
     return s
@@ -241,7 +253,7 @@ def request(path_q, method="GET", body=None, bootstrap=False):
                     if r.status != 200:
                         errors.append(f"{host} HTTP {r.status}")
                         continue
-                    _raw = r.read(8_388_609)
+                    _raw = read_capped(r, 8_388_609)
                     if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
                         errors.append(f"{host} body too large/deep")
                         continue
@@ -323,7 +335,9 @@ def main():
         try:
             d = data_of(request("/wefeed-mobile-bff/subject-api/search/v2", "POST",
                 json.dumps({"keyword": kw, "page": 1, "perPage": 20}, separators=(",", ":"))))
-        except SystemExit:
+        except SystemExit as e:
+            if "deadline" in str(e):
+                raise
             continue
         _india = __import__("re").compile(r"\b(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)\b")
         def _allowed(x):
@@ -349,7 +363,9 @@ def main():
                 continue
             try:
                 cand = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(clean_id(s.get("subjectId")) or "")}"))
-            except SystemExit:
+            except SystemExit as e:
+                if "deadline" in str(e):
+                    raise
                 continue
             # Detail must really be that series with a title (provider
             # load() throws otherwise), dubs need subjectId+lanName.
@@ -377,7 +393,9 @@ def main():
                         _by[_k] = d
                 if _by:
                     cand = {**cand, "dubs": list(_by.values())}
-            except SystemExit:
+            except SystemExit as e:
+                if "deadline" in str(e):
+                    raise
                 pass
             # Provider cap id+7 applies after dedup/self filtering.
             _seen_d = {clean_id(s.get("subjectId"))}
@@ -418,9 +436,17 @@ def main():
         if raw >= 100 and raw % 100:
             return raw // 100, raw % 100
         return 1, raw
-    valid = [i for i in rows if 1 <= _decode(i)[0] <= 100
-             and 1 <= _decode(i)[1] <= 10000
-             and str(i.get("title") or "").strip()]
+    def _valid_rows(rr):
+        return [i for i in rr if 1 <= _decode(i)[0] <= 100
+                and 1 <= _decode(i)[1] <= 10000
+                and java_str(i.get("title")).strip()]
+    valid = _valid_rows(rows)
+    _page = 1
+    while not valid and _page < 10 and opt_bool((res.get("pager") or {}).get("hasMore")):
+        _page += 1
+        res = data_of(request(f"/wefeed-mobile-bff/subject-api/resource?subjectId={qsid}&se=1&ep=1&page={_page}"))
+        rows = dicts(res.get("list"))
+        valid = _valid_rows(rows)
     check(valid, f"resource list has no valid se/ep/title rows ({len(rows)} rows)")
     pager = res.get("pager") if isinstance(res.get("pager"), dict) else {}
     if "hasMore" not in pager:
@@ -452,7 +478,7 @@ def main():
         with _OPENER.open(req, timeout=20) as resp:
             if resp.status != 200:
                 raise SystemExit(f"FAIL: recommend HTTP {resp.status}")
-            _raw = resp.read(8_388_609)
+            _raw = read_capped(resp, 8_388_609)
             root = json_loads_strict(_raw) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
         _data = root.get("data") if isinstance(root, dict) else None
         items = dicts(_data.get("movieItems")) if isinstance(_data, dict) else []

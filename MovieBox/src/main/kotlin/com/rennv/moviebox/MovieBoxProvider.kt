@@ -925,6 +925,26 @@ class MovieBoxProvider : MainAPI() {
                 if (groups.size > 8 || groups.any { it.length > 4 }) return false
                 if (!low6.contains("::") && groups.size != 8) return false
                 if (low6.contains("::") && groups.size > 7) return false
+                // Expanded forms: unspecified/loopback/compatible in
+                // any spelling (0::, ::0, 0:0:...:7f00:1) is private.
+                val vals = groups.map { it.toIntOrNull(16) }
+                if (vals.any { it == null }) return false
+                val expanded = if (low6.contains("::")) {
+                    val head = low6.substringBefore("::").split(":").filter { it.isNotEmpty() }
+                    val tailG = low6.substringAfter("::").split(":").filter { it.isNotEmpty() }
+                    head.map { it.toInt(16) } + List(8 - head.size - tailG.size) { 0 } +
+                        tailG.map { it.toInt(16) }
+                } else vals.filterNotNull()
+                if (expanded.size == 8) {
+                    if (expanded.all { it == 0 }) return false
+                    if (expanded.take(7).all { it == 0 } && expanded[7] == 1) return false
+                    if (expanded.take(6).all { it == 0 }) {
+                        val o1 = expanded[6] shr 8; val o2 = expanded[6] and 255
+                        if (o1 in listOf(0, 10, 127) || (o1 == 172 && o2 in 16..31) ||
+                            (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254) ||
+                            (o1 == 100 && o2 in 64..127) || o1 >= 224) return false
+                    }
+                }
                 val mapped = (low6.startsWith("::ffff:") || low6.startsWith("0:0:0:0:0:ffff:") ||
                     (low6.startsWith("::") && groups.size == 2))
                 if (mapped && groups.size >= 2) {
@@ -1030,7 +1050,7 @@ class MovieBoxProvider : MainAPI() {
                 if (captionWorthy && streamId.isNotBlank() && captionBudget > 0 &&
                     seenSubs.size < 500 && captionScanned < 5000 &&
                     captionSeenAll.add(sid to streamId) &&
-                    captionLinkSeen.add(sid to link!!)) {
+                    (sid to link!!) !in captionLinkSeen) {
                     captionBudget--
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
@@ -1040,7 +1060,8 @@ class MovieBoxProvider : MainAPI() {
                             ?.optJSONArray("extCaptions")?.objects(500)?.takeIf { list -> list.any { val u = it.optString("url"); isPlayableUrl(u) && u !in seenSubs } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
                             ?.optJSONArray("extCaptions")?.objects(500)
-                        ?: emptyList()).forEach { if (++captionScanned <= 5000) captionCallback(it, subtitleCallback, seenSubs) }
+                        ?: emptyList()).also { if (it.isNotEmpty()) captionLinkSeen.add(sid to link) }
+                        .forEach { if (++captionScanned <= 5000) captionCallback(it, subtitleCallback, seenSubs) }
                 }
             }
         }
@@ -1064,10 +1085,6 @@ class MovieBoxProvider : MainAPI() {
             }
             return false
         }
-        fun usableDubs(o: JSONObject?) =
-            o?.optJSONArray("dubs")?.objects()?.any {
-                val d = cleanId(it.optString("subjectId")); d != null && d != id
-            } == true
         fun usableDetailPath(o: JSONObject?): Boolean {
             val seg = o?.optString("detailUrl").orEmpty().take(2000)
                 .substringBefore("?").substringBefore("#").trimEnd('/').substringAfterLast("/")

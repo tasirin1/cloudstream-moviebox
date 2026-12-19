@@ -40,6 +40,18 @@ token = [None]
 client_info = [None]
 
 
+def read_capped(r, n):
+    out = b""
+    while len(out) < n:
+        if DEADLINE and time.monotonic() > DEADLINE:
+            raise SystemExit("FAIL: deadline exceeded while reading body")
+        chunk = r.read(min(65536, n - len(out)))
+        if not chunk:
+            break
+        out += chunk
+    return out
+
+
 def check(cond, msg):
     if not cond:
         raise SystemExit(f"FAIL: {msg}")
@@ -117,7 +129,7 @@ def clean_id(v):
         except OverflowError:
             s = "Infinity" if v > 0 else "-Infinity"
     else:
-        s = str(v).strip()
+        s = str(v).strip(' \t\n\r\x0b\x0c')
     if not s or len(s.encode('utf-16-le')) // 2 > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
         return None
     return s
@@ -211,7 +223,7 @@ def request(path, body=None, bootstrap=False):
                     if r.status != 200:
                         errors.append(f"{host} HTTP {r.status}")
                         continue
-                    _raw = r.read(8_388_609)
+                    _raw = read_capped(r, 8_388_609)
                     if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
                         errors.append(f"{host} body too large/deep")
                         continue
@@ -254,7 +266,7 @@ def playable(url):
     # case-sensitive there, marker check is on the lowercased URL).
     if not isinstance(url, str):
         return False
-    if len(url) > 8192 or any(ord(c) <= 32 or ord(c) == 127 for c in url):
+    if len(url.encode('utf-16-le')) // 2 > 8192 or any(ord(c) <= 32 or ord(c) == 127 for c in url):
         return False
     if not (url.lower().startswith("http://") or url.lower().startswith("https://")):
         return False
@@ -313,6 +325,24 @@ def playable(url):
                 return False
             if "::" in low6 and len(groups) > 7:
                 return False
+            _vals = [int(g, 16) for g in groups]
+            if "::" in low6:
+                _head = [int(g, 16) for g in low6.split("::")[0].split(":") if g]
+                _tail = [int(g, 16) for g in low6.split("::")[1].split(":") if g]
+                _exp = _head + [0] * (8 - len(_head) - len(_tail)) + _tail
+            else:
+                _exp = _vals
+            if len(_exp) == 8:
+                if all(v == 0 for v in _exp):
+                    return False
+                if all(v == 0 for v in _exp[:7]) and _exp[7] == 1:
+                    return False
+                if all(v == 0 for v in _exp[:6]):
+                    _o1, _o2 = _exp[6] >> 8, _exp[6] & 255
+                    if _o1 in (0, 10, 127) or (_o1 == 172 and 16 <= _o2 <= 31) or \
+                       (_o1 == 192 and _o2 == 168) or (_o1 == 169 and _o2 == 254) or \
+                       (_o1 == 100 and 64 <= _o2 <= 127) or _o1 >= 224:
+                        return False
             mapped = low6.startswith("::ffff:") or low6.startswith("0:0:0:0:0:ffff:") or \
                 (low6.startswith("::") and len(groups) == 2)
             if mapped and len(groups) >= 2:
@@ -363,7 +393,7 @@ def range_ok(url, headers=None, _depth=0):
             if r.status not in (200, 206):
                 return False
             ctype = (r.headers.get("Content-Type") or "").lower()
-            body = r.read(65536)
+            body = read_capped(r, 65536)
             if not body:
                 return False
             if "mpegurl" in ctype or url.split("?")[0].lower().endswith(".m3u8"):
@@ -375,7 +405,7 @@ def range_ok(url, headers=None, _depth=0):
                 if b"#EXT-X-STREAM-INF" in body and b"#EXTINF" not in body:
                     # Master playlist: judge the first variant instead
                     # of trusting the wrapper (bumper masters exist).
-                    text = (body + r.read(65536)).decode("utf-8", "replace")
+                    text = (body + read_capped(r, 65536)).decode("utf-8", "replace")
                     variant = next((ln.strip() for ln in text.splitlines()
                                     if ln.strip() and not ln.startswith("#")), "")
                     if not variant:
@@ -384,13 +414,13 @@ def range_ok(url, headers=None, _depth=0):
                 durs = [float(x) for x in re.findall(rb"#EXTINF:([0-9]+(?:\.[0-9]+)?)", body)]
                 if sum(durs) > 60:
                     return True
-                more = r.read(65536)
+                more = read_capped(r, 65536)
                 durs += [float(x) for x in re.findall(rb"#EXTINF:([0-9]+(?:\.[0-9]+)?)", more)]
                 return sum(durs) > 60
             if "dash+xml" in ctype or url.split("?")[0].lower().endswith(".mpd"):
                 if b"<MPD" not in body:
                     return False
-                blob = body + r.read(65536)
+                blob = body + read_capped(r, 65536)
                 m = re.search(rb'''mediaPresentationDuration\s*=\s*["']P(?:([0-9]+(?:\.[0-9]+)?)Y)?(?:([0-9]+(?:\.[0-9]+)?)M)?(?:([0-9]+(?:\.[0-9]+)?)W)?(?:([0-9]+(?:\.[0-9]+)?)D)?(?:T(?:([0-9]+(?:\.[0-9]+)?)H)?(?:([0-9]+(?:\.[0-9]+)?)M)?(?:([0-9]+(?:\.[0-9]+)?)S)?)?["']''', blob)
                 if m and any(m.groups()):
                     secs = float(m.group(1) or 0) * 31536000 + float(m.group(2) or 0) * 2592000 + float(m.group(3) or 0) * 604800 + float(m.group(4) or 0) * 86400 + float(m.group(5) or 0) * 3600 + float(m.group(6) or 0) * 60 + float(m.group(7) or 0)
@@ -410,9 +440,9 @@ def range_ok(url, headers=None, _depth=0):
             if len(body) < 65536:
                 return False  # EOF under 64 KB cannot be a movie file
             clen = r.headers.get("Content-Length") or ""
-            if r.status == 200 and clen.isdigit() and int(clen) < 1_000_000:
-                return False
-            return True
+            # Without a reported total >= 1 MB the 64 KiB head cannot
+            # rule out a small bumper: require the evidence.
+            return r.status == 200 and clen.isdigit() and int(clen) >= 1_000_000
     except Exception:
         return False
 
@@ -453,7 +483,7 @@ def web_play(sid, se, ep):
     with _OPENER.open(urllib.request.Request(url, headers=headers), timeout=30) as resp:
         if resp.status != 200:
             return {}
-        _raw = resp.read(8_388_609)
+        _raw = read_capped(resp, 8_388_609)
         root = json_loads_strict(_raw) if len(_raw) <= 8_388_608 and json_depth_ok(_raw) else {}
     return root if isinstance(root, dict) else {}
 
