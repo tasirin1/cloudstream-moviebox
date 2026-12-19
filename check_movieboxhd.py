@@ -284,14 +284,28 @@ def main():
     qsid = urllib.parse.quote(str(sid))
     res = data_of(request(f"/wefeed-mobile-bff/subject-api/resource?subjectId={qsid}&se=1&ep=1&page=1"))
     rows = dicts(res.get("list"))
-    valid = [i for i in rows if 1 <= opt_int(i.get("se")) <= 100
-             and 1 <= opt_int(i.get("ep")) <= 10000
+    def _decode(i):
+        raw = opt_int(i.get("episode"), opt_int(i.get("ep")))
+        se = opt_int(i.get("se"))
+        if se > 0 and raw >= 10000 and raw // 10000 == se and raw % 10000:
+            return se, raw % 10000
+        if se > 0 and raw >= 100 and raw // 100 == se and raw % 100:
+            return se, raw % 100
+        if se > 0:
+            return se, raw
+        if raw >= 10000 and raw % 10000:
+            return raw // 10000, raw % 10000
+        if raw >= 100 and raw % 100:
+            return raw // 100, raw % 100
+        return 1, raw
+    valid = [i for i in rows if 1 <= _decode(i)[0] <= 100
+             and 1 <= _decode(i)[1] <= 10000
              and str(i.get("title") or "").strip()]
     check(valid, f"resource list has no valid se/ep/title rows ({len(rows)} rows)")
     pager = res.get("pager") if isinstance(res.get("pager"), dict) else {}
     if "hasMore" not in pager:
         print("WARN: pager.hasMore missing; provider stops paging at page 1")
-    check(any(opt_int(i.get("se")) == 1 for i in valid), "no season-1 episode title rows")
+    check(any(_decode(i)[0] == 1 for i in valid), "no season-1 episode title rows")
     if opt_bool(pager.get("hasMore")):
         res2 = data_of(request(f"/wefeed-mobile-bff/subject-api/resource?subjectId={qsid}&se=1&ep=1&page=2"))
         if not dicts(res2.get("list")):

@@ -951,7 +951,7 @@ class MovieBoxProvider : MainAPI() {
         seenSubs: MutableSet<String> = mutableSetOf(),
     ) {
         val url = caption.optString("url").takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return
-        if (!seenSubs.add(url)) return
+        if (seenSubs.size >= 500 || !seenSubs.add(url)) return
         val lang = caption.optString("language")
             .ifBlank { caption.optString("lanName") }
             .ifBlank { caption.optString("lan") }
