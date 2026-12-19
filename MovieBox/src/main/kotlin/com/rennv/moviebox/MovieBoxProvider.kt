@@ -405,12 +405,12 @@ class MovieBoxProvider : MainAPI() {
         raw.trim().trim('[', ']').take(20000).replace(Regex("\\s*[xX×]\\s*"), "x").split(',', ';', '|', ' ', '/').mapNotNull { tok ->
             val t = tok.trim().lowercase(Locale.ROOT)
             when {
-                t.startsWith("4k") || t.startsWith("uhd") -> Regex("^(?:uhd|4k)(\\d{3,4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 2160
+                t.startsWith("4k") || t.startsWith("uhd") -> Regex("^(?:uhd|4k)([2-9]\\d{2}|\\d{4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 2160
                 t.startsWith("8k") -> 4320
                 t.startsWith("2k") || t.startsWith("qhd") || t.startsWith("wqhd") -> 1440
-                t.startsWith("fhd") || t.startsWith("fullhd") -> Regex("^(?:fhd|fullhd)(\\d{3,4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 1080
-                t.startsWith("hd") && !t.startsWith("hdr") -> Regex("^(?:hd|sd)(\\d{3,4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 720
-                t.startsWith("sd") && !t.startsWith("sdr") -> Regex("^(?:hd|sd)(\\d{3,4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 480
+                t.startsWith("fhd") || t.startsWith("fullhd") -> Regex("^(?:fhd|fullhd)([2-9]\\d{2}|\\d{4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 1080
+                t.startsWith("hd") && !t.startsWith("hdr") -> Regex("^(?:hd|sd)([2-9]\\d{2}|\\d{4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 720
+                t.startsWith("sd") && !t.startsWith("sdr") -> Regex("^(?:hd|sd)([2-9]\\d{2}|\\d{4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 480
                 else -> Regex("(\\d{3,4})(?:[pi]|hd|fhd|uhd)").find(t)?.groupValues?.get(1)?.toIntOrNull()
                     ?: t.split("x").mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 }?.minOrNull()
                     ?: t.toIntOrNull()
@@ -725,7 +725,7 @@ class MovieBoxProvider : MainAPI() {
         val plot = data.optString("description").takeIf { !it.trim().equals("null", true) }.orEmpty().take(20000)
         val releaseDate = data.optString("releaseDate")
         val year = Regex("(?<!\\d)(19|20)\\d{2}(?!\\d)").find(releaseDate)?.value?.toIntOrNull()?.takeIf { it in 1900..2100 }
-        val tags = data.optString("genre").takeIf { !it.trim().equals("null", true) }.orEmpty().trim().take(1000).split(",", "/", "|").map { it.trim().take(50) }.filter { it.isNotEmpty() }.take(20)
+        val tags = data.optString("genre").takeIf { !it.trim().equals("null", true) }.orEmpty().trim().take(1000).split(",", "/", "|", ";").map { it.trim().take(50) }.filter { it.isNotEmpty() }.take(20)
         val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: data.optString("cover").takeIf { validHttpUrl(it) }
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7) || data.optString("subjectType").contains("serie", true) || data.optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) }
         val score = data.optString("imdbRatingValue").trim().take(20).let { v -> val n = v.substringBefore("/").substringBefore("%").trim().replace(",", ".").toDoubleOrNull(); if ((v.replace(" ", "").contains("/100") || v.contains("%")) && n != null) n / 10 else n }
