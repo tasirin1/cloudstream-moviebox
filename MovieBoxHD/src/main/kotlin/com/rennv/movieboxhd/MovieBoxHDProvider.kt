@@ -553,7 +553,7 @@ class MovieBoxHDProvider : MainAPI() {
 
         // hasNext from the raw page size: a full page that filters down to
         // empty must not stop pagination.
-        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = (raw.count { it.optString("subjectId").isBlank() && it.optString("title").isBlank() } + raw.map { it.optString("subjectId").ifBlank { it.optString("title") } }.filter { it.isNotBlank() }.distinct().size) >= 20)
+        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = (raw.count { it.optString("subjectId").isBlank() } + raw.map { it.optString("subjectId") }.filter { it.isNotBlank() }.distinct().size) >= 20)
     }
 
     override suspend fun search(query: String, page: Int): SearchResponseList {
@@ -563,7 +563,7 @@ class MovieBoxHDProvider : MainAPI() {
         val raw = subjectsOf(dataOf("/wefeed-mobile-bff/subject-api/search/v2", "POST", body))
         val list = raw.mapNotNull { it.toSearchResponse(filterContent = true) }
             .distinctBy { it.url }
-        return list.toNewSearchResponseList(hasNext = (raw.count { it.optString("subjectId").isBlank() && it.optString("title").isBlank() } + raw.map { it.optString("subjectId").ifBlank { it.optString("title") } }.filter { it.isNotBlank() }.distinct().size) >= 20)
+        return list.toNewSearchResponseList(hasNext = (raw.count { it.optString("subjectId").isBlank() } + raw.map { it.optString("subjectId") }.filter { it.isNotBlank() }.distinct().size) >= 20)
     }
 
     override suspend fun load(url: String): LoadResponse {
@@ -685,8 +685,16 @@ class MovieBoxHDProvider : MainAPI() {
             }
         }
         if (episodes.isEmpty()) {
-            val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(id)}&se=1&ep=1")
-            val list = res?.optJSONArray("list")?.objects() ?: emptyList()
+            // Follow the resource pager like the title loop above:
+            // season-info failing must not hide later episodes.
+            val list = mutableListOf<JSONObject>()
+            var fpage = 1
+            while (fpage <= 10 && list.size < 10000) {
+                val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(id)}&se=1&ep=1&page=$fpage") ?: break
+                list += res.optJSONArray("list")?.objects() ?: emptyList()
+                if (res.optJSONObject("pager")?.optBoolean("hasMore") != true) break
+                fpage++
+            }
             for (item in list.take(10000)) {
                 val rawEp = item.optInt("episode", item.optInt("ep", 0))
                 if (rawEp <= 0) continue

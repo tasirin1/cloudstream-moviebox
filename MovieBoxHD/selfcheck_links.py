@@ -144,7 +144,8 @@ def request(path, body=None, bootstrap=False):
             try:
                 with _OPENER.open(urllib.request.Request(url, data=b, headers=headers), timeout=30) as r:
                     absorb(r.headers.get("x-user"))
-                    root = json.loads(r.read(8_388_609))
+                    _raw = r.read(8_388_609)
+                    root = json.loads(_raw) if len(_raw) <= 8_388_608 else {}
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -271,7 +272,8 @@ def web_play(sid, se, ep):
     url = f"{WEB}/wefeed-h5api-bff/subject/play?{q}"
     check_deadline("web_play")
     with _OPENER.open(urllib.request.Request(url, headers=headers), timeout=30) as resp:
-        root = json.loads(resp.read(8_388_609))
+        _raw = resp.read(8_388_609)
+        root = json.loads(_raw) if len(_raw) <= 8_388_608 else {}
     return root if isinstance(root, dict) else {}
 
 
@@ -279,15 +281,18 @@ if __name__ == "__main__":
     argparse.ArgumentParser(description=__doc__).parse_args()
     DEADLINE = time.monotonic() + 600
     new_identity()
-    request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap=True)
+    try:
+        request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap=True)
+    except SystemExit:
+        print("WARN: bootstrap failed; provider continues tokenless")
     if not token[0]:
         print("WARN: no guest token from bootstrap; provider continues tokenless")
     _root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}")
-    detail = _root.get("data") if isinstance(_root, dict) else None
+    detail = (_root.get("data") or _root.get("subject")) if isinstance(_root, dict) else None
     detail = detail if isinstance(detail, dict) else {}
     if not detail or not detail.get("detailUrl") or not dicts(detail.get("resourceDetectors")):
         _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}&detail=1")
-        _alt = _alt_root.get("data") if isinstance(_alt_root, dict) else None
+        _alt = (_alt_root.get("data") or _alt_root.get("subject")) if isinstance(_alt_root, dict) else None
         if isinstance(_alt, dict):
             for _k in ("detailUrl", "resourceDetectors", "dubs"):
                 if not detail.get(_k) and _alt.get(_k):

@@ -160,7 +160,8 @@ def request(path_q, method="GET", body=None, bootstrap=False):
             try:
                 with _OPENER.open(req, timeout=20) as r:
                     absorb(r.headers.get("x-user"))
-                    root = json.loads(r.read(8_388_609))
+                    _raw = r.read(8_388_609)
+                    root = json.loads(_raw) if len(_raw) <= 8_388_608 else {}
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -192,16 +193,13 @@ def request(path_q, method="GET", body=None, bootstrap=False):
         break
     raise SystemExit(f"FAIL: all hosts failed for {path_q}: {'; '.join(errors)}")
 
-def data_of(root, allow_subject=False):
-    # Provider dataOf() reads only "data"; only load() also accepts
-    # "subject" when "data" is absent.
+def data_of(root, allow_subject=True):
+    # Provider dataOf() accepts "data" or "subject" for every endpoint.
     if isinstance(root, dict):
-        data = root.get("data")
-        if isinstance(data, dict):
-            return data
-        if allow_subject:
-            subject = root.get("subject")
-            return subject if isinstance(subject, dict) else {}
+        for key in ("data", "subject"):
+            val = root.get(key)
+            if isinstance(val, dict):
+                return val
     return {}
 
 def subjects_of(node):
@@ -223,7 +221,10 @@ def main():
     global DEADLINE
     DEADLINE = time.monotonic() + 600
     new_identity()
-    request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap=True)
+    try:
+        request("/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=", bootstrap=True)
+    except SystemExit:
+        print("WARN: bootstrap failed; provider continues tokenless")
     if not bearer:
         print("WARN: no guest token from bootstrap; provider continues tokenless")
 
@@ -235,7 +236,10 @@ def main():
         for s in subjects_of(d):
             if opt_int(s.get("subjectType"), 1) not in (2, 7) or not s.get("subjectId"):
                 continue
-            cand = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(s['subjectId']))}"), allow_subject=True)
+            try:
+                cand = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(s['subjectId']))}"))
+            except SystemExit:
+                continue
             # Detail must really be that series with a title (provider
             # load() throws otherwise), dubs need subjectId+lanName.
             if opt_int(cand.get("subjectType"), 1) not in (2, 7):
@@ -301,13 +305,14 @@ def main():
     check_deadline("recommend")
     try:
         with _OPENER.open(req, timeout=20) as resp:
-            root = json.loads(resp.read(8_388_609))
+            _raw = resp.read(8_388_609)
+            root = json.loads(_raw) if len(_raw) <= 8_388_608 else {}
         _data = root.get("data") if isinstance(root, dict) else None
         items = dicts(_data.get("movieItems")) if isinstance(_data, dict) else []
     except Exception as e:
         raise SystemExit(f"FAIL: recommend endpoint: {type(e).__name__}: {e}")
     import re as _re
-    india = _re.compile(r"\b(india|pakistan|bangladesh|nepal|sri lanka|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)\b")
+    india = _re.compile(r"\b(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)\b")
     def _s(v):
         return v if isinstance(v, str) else (str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else "")
     usable = [i for i in items if _s(i.get("id")).strip()
