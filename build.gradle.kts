@@ -84,7 +84,7 @@ subprojects {
         lintOptions {
             // minSdk 21 / STB API 23: an API 24+ call must fail CI,
             // not crash on the device. Denylist dex checks stay as belt.
-            checkOnly = setOf("NewApi")
+            checkOnly.add("NewApi")
             isAbortOnError = true
         }
 
