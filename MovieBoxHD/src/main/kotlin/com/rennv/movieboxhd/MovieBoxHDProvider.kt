@@ -580,7 +580,7 @@ class MovieBoxHDProvider : MainAPI() {
     }
 
     private fun cleanId(raw: String): String? =
-        raw.trim().takeIf { it.isNotBlank() && !it.equals("null", true) && !it.equals("undefined", true) && !it.equals("NaN", true) && it != "0" && it.length <= 100 && it.none { c -> c == '|' || c == '/' || c.code <= 32 || c.code == 127 } }
+        raw.trim().takeIf { it.isNotBlank() && !it.equals("null", true) && !it.equals("undefined", true) && !it.equals("NaN", true) && it != "0" && it != "-1" && it != "0.0" && it.length <= 100 && it.none { c -> c == '|' || c == '/' || c.code <= 32 || c.code == 127 } }
 
     private fun JSONObject.toSearchResponse(onlyType: TvType? = null, filterContent: Boolean = true, strictWestern: Boolean = false): SearchResponse? {
         val id = cleanId(optString("subjectId")) ?: return null
@@ -589,7 +589,7 @@ class MovieBoxHDProvider : MainAPI() {
         val type = if (optInt("subjectType", 1) in listOf(2, 7) || optString("subjectType").contains("serie", true) || optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) }) TvType.TvSeries else TvType.Movie
         if (onlyType != null && type != onlyType) return null
         val cover = optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: optString("cover").takeIf { validHttpUrl(it) }
-        val year = Regex("(19|20)\\d{2}").find(optString("releaseDate"))?.value?.toIntOrNull()?.takeIf { it in 1900..2100 }
+        val year = Regex("(?<!\\d)(19|20)\\d{2}(?!\\d)").find(optString("releaseDate"))?.value?.toIntOrNull()?.takeIf { it in 1900..2100 }
         return if (type == TvType.TvSeries) newTvSeriesSearchResponse(title, "$id|0|0", type) {
             posterUrl = cover
             this.year = year
@@ -724,7 +724,7 @@ class MovieBoxHDProvider : MainAPI() {
         if (title.isBlank()) throw Exception("MovieBoxHD: judul tidak ditemukan (id=$id)")
         val plot = data.optString("description").takeIf { !it.trim().equals("null", true) }.orEmpty().take(20000)
         val releaseDate = data.optString("releaseDate")
-        val year = Regex("(19|20)\\d{2}").find(releaseDate)?.value?.toIntOrNull()?.takeIf { it in 1900..2100 }
+        val year = Regex("(?<!\\d)(19|20)\\d{2}(?!\\d)").find(releaseDate)?.value?.toIntOrNull()?.takeIf { it in 1900..2100 }
         val tags = data.optString("genre").takeIf { !it.trim().equals("null", true) }.orEmpty().trim().take(1000).split(",", "/", "|").map { it.trim().take(50) }.filter { it.isNotEmpty() }.take(20)
         val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: data.optString("cover").takeIf { validHttpUrl(it) }
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7) || data.optString("subjectType").contains("serie", true) || data.optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) }

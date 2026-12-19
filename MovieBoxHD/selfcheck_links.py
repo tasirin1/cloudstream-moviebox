@@ -238,7 +238,7 @@ def clean_id(v):
             s = "Infinity" if v > 0 else "-Infinity"
     else:
         s = ktrim(java_str(v))
-    if not s or s.lower() == "null" or len16(s) > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
+    if not s or s.lower() in ("null","undefined","nan","0","-1","0.0") or len16(s) > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
         return None
     return s
 
