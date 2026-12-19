@@ -130,13 +130,16 @@ class MovieBoxProvider : MainAPI() {
     // Cap JSON bodies: a broken/compromised host must not OOM the STB.
     private fun okhttp3.ResponseBody?.stringCapped(maxBytes: Long = 8_388_608): String {
         val body = this ?: return ""
-        val source = body.source()
-        source.request(maxBytes + 1)
-        if (source.buffer.size > maxBytes) {
+        try {
+            val source = body.source()
+            source.request(maxBytes + 1)
+            if (source.buffer.size > maxBytes)
+                throw IllegalStateException("response body too large")
+            return body.string()
+        } catch (e: Exception) {
             body.close()
-            throw IllegalStateException("response body too large")
+            throw e
         }
-        return body.string()
     }
 
     override var name = "MovieBox"
@@ -802,7 +805,7 @@ class MovieBoxProvider : MainAPI() {
                 if (link != null) {
                     val quality = stream.optString("resolutions")
                         .split(",").mapNotNull { it.trim().toIntOrNull() }.maxOrNull() ?: 0
-                    val cookie = stream.optString("signCookie")
+                    val cookie = stream.optString("signCookie").takeIf { it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } } ?: ""
                     val fresh = if (cookie.isNotBlank()) seenSignedLinks.add(link)
                         else seenLinks.add(link)
                     if (fresh) {
@@ -882,8 +885,9 @@ class MovieBoxProvider : MainAPI() {
             }
         }
 
-        detail?.optJSONArray("resourceDetectors")?.objects()?.take(50)?.forEach { detector ->
-            detector.optJSONArray("resolutionList")?.objects()?.take(50)?.forEach { res ->
+        var detectorLinks = 0
+        detail?.optJSONArray("resourceDetectors")?.objects()?.forEach { detector ->
+            detector.optJSONArray("resolutionList")?.objects()?.forEach { res ->
                 val resEpisode = res.optInt("episode", res.optInt("ep", 0))
                 val resSeason = res.optInt("se", 0)
                 // Episode may be plain (5), season*100+ep (205) or
@@ -893,7 +897,8 @@ class MovieBoxProvider : MainAPI() {
                 if (episode > 0 && resSeason != 0 && resSeason != season) return@forEach
                 val link = res.optString("resourceLink").takeIf { isPlayableUrl(it) }
                     ?: res.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
-                if (seenLinks.add(link)) {
+                if (detectorLinks < 2500 && seenLinks.add(link)) {
+                    detectorLinks++
                     callback(newVideoLink(link, res.optInt("resolution", 0).takeIf { it > 0 } ?: detector.optInt("resolution", 0), dub = dubTag(id)))
                     found = true
                 }
@@ -901,7 +906,8 @@ class MovieBoxProvider : MainAPI() {
             // No episode info on downloadUrl: only trust it for movies,
             // otherwise it can be a different episode's file.
             val direct = if (episode == 0) detector.optString("downloadUrl").takeIf { isPlayableUrl(it) } else null
-            if (direct != null && seenLinks.add(direct)) {
+            if (direct != null && detectorLinks < 2500 && seenLinks.add(direct)) {
+                detectorLinks++
                 callback(newVideoLink(direct, 0, dub = dubTag(id)))
                 found = true
             }

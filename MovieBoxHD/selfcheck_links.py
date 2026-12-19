@@ -58,8 +58,8 @@ def absorb(x_user):
         t = json.loads(x_user).get("token")
     except Exception:
         return
-    if isinstance(t, str) and t.strip() and len(t.strip()) <= 4096 and all(33 <= ord(c) <= 126 for c in t.strip()):
-        token[0] = t.strip()
+    if isinstance(t, str) and t and len(t) <= 4096 and all(33 <= ord(c) <= 126 for c in t):
+        token[0] = t
 
 def dicts(v):
     return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
@@ -233,7 +233,7 @@ def range_ok(url, headers=None, _depth=0):
                 if b"<MPD" not in body:
                     return False
                 blob = body + r.read(65536)
-                m = re.search(rb'mediaPresentationDuration="PT(?:([0-9]+(?:\.[0-9]+)?)H)?(?:([0-9]+(?:\.[0-9]+)?)M)?(?:([0-9]+(?:\.[0-9]+)?)S)?"', blob)
+                m = re.search(rb'''mediaPresentationDuration\s*=\s*["']PT(?:([0-9]+(?:\.[0-9]+)?)H)?(?:([0-9]+(?:\.[0-9]+)?)M)?(?:([0-9]+(?:\.[0-9]+)?)S)?["']''', blob)
                 if m and any(m.groups()):
                     secs = float(m.group(1) or 0) * 3600 + float(m.group(2) or 0) * 60 + float(m.group(3) or 0)
                     return secs > 60
@@ -243,19 +243,17 @@ def range_ok(url, headers=None, _depth=0):
             # A 23s bumper is tiny; a real movie file is not. When the
             # server reports the total size, require a plausible one.
             # 200 (Range ignored): Content-Length is the total size.
+            crange = r.headers.get("Content-Range") or ""
+            if "/" in crange:
+                try:
+                    return int(crange.rsplit("/", 1)[1]) >= 1_000_000
+                except ValueError:
+                    pass
             if len(body) < 65536:
                 return False  # EOF under 64 KB cannot be a movie file
             clen = r.headers.get("Content-Length") or ""
             if r.status == 200 and clen.isdigit() and int(clen) < 1_000_000:
                 return False
-            crange = r.headers.get("Content-Range") or ""
-            if "/" in crange:
-                try:
-                    total = int(crange.rsplit("/", 1)[1])
-                    if total < 1_000_000:
-                        return False
-                except ValueError:
-                    pass
             return True
     except Exception:
         return False
@@ -310,7 +308,10 @@ if __name__ == "__main__":
     detail = next((_root[k] for k in ("data","subject") if isinstance(_root.get(k), dict)), None) if isinstance(_root, dict) else None
     detail = detail if isinstance(detail, dict) else {}
     if not detail or not detail.get("detailUrl") or not dicts(detail.get("resourceDetectors")):
-        _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}&detail=1")
+        try:
+            _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}&detail=1")
+        except SystemExit:
+            _alt_root = {}
         _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict)), None) if isinstance(_alt_root, dict) else None
         if isinstance(_alt, dict):
             for _k in ("detailUrl", "resourceDetectors", "dubs"):

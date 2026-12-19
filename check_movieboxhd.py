@@ -57,8 +57,8 @@ def absorb(x_user):
         token = json.loads(x_user).get("token")
     except Exception:
         return
-    if isinstance(token, str) and token.strip() and len(token.strip()) <= 4096 and all(33 <= ord(c) <= 126 for c in token.strip()):
-        bearer = token.strip()
+    if isinstance(token, str) and token and len(token) <= 4096 and all(33 <= ord(c) <= 126 for c in token):
+        bearer = token
 
 def opt_int(v, default=0):
     # Mirror JSONObject.optInt: numbers truncate, strings go through
