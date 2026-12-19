@@ -60,7 +60,15 @@ def absorb(x_user):
         return
     if isinstance(t, bool): t = "true" if t else "false"
     elif isinstance(t, int): t = str(t)
-    elif isinstance(t, float): t = (repr(t).replace("e+", "E").replace("e-", "E-").replace("e", "E"))
+    elif isinstance(t, float):
+        _ax = abs(t)
+        if _ax != 0 and (_ax >= 1e7 or _ax < 1e-3):
+            _m, _e = f"{t:.15e}".split("e")
+            _m = _m.rstrip("0")
+            if _m.endswith("."): _m += "0"
+            t = f"{_m}E{int(_e)}"
+        else:
+            t = repr(t)
     if isinstance(t, str) and t and len(t) <= 4096 and all(33 <= ord(c) <= 126 for c in t):
         token[0] = t
 
@@ -208,14 +216,27 @@ def playable(url):
         if ":" not in inside or any(c not in "0123456789abcdefABCDEF:." for c in inside):
             return False
         rest = authority[close + 1:]
-        if rest and (not rest.startswith(":") or not rest[1:].isdigit() or int(rest[1:]) > 65535):
+        if rest and (not rest.startswith(":") or not rest[1:].lstrip("+").isdigit() or int(rest[1:]) > 65535):
             return False
     else:
         host = authority.split(":")[0]
-        if ":" in authority and (not authority.split(":", 1)[1].isdigit() or int(authority.split(":", 1)[1]) > 65535):
+        if ":" in authority and (not authority.split(":", 1)[1].lstrip("+").isdigit() or int(authority.split(":", 1)[1]) > 65535):
             return False
         if not host or "." not in host:
             return False
+        labels = host.split(".")
+        if any(not lb or lb.startswith("-") or lb.endswith("-") or
+               any(not (c.isalnum() or c == "-") for c in lb) for lb in labels):
+            return False
+        if all(lb.isdigit() for lb in labels):
+            if len(labels) != 4:
+                return False
+            octets = [int(lb) for lb in labels]
+            if any(o > 255 for o in octets):
+                return False
+            if octets[0] in (0, 10, 127) or (octets[0] == 172 and 16 <= octets[1] <= 31) or \
+               (octets[0] == 192 and octets[1] == 168) or (octets[0] == 169 and octets[1] == 254):
+                return False
     u = url.lower()
     return not any(m in u for m in (
         "deprecation", "placeholder", "anti_piracy", "antipiracy", "/ad/",

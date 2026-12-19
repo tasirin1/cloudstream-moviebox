@@ -59,7 +59,15 @@ def absorb(x_user):
         return
     if isinstance(token, bool): token = "true" if token else "false"
     elif isinstance(token, int): token = str(token)
-    elif isinstance(token, float): token = (repr(token).replace("e+", "E").replace("e-", "E-").replace("e", "E"))
+    elif isinstance(token, float):
+        _ax = abs(token)
+        if _ax != 0 and (_ax >= 1e7 or _ax < 1e-3):
+            _m, _e = f"{token:.15e}".split("e")
+            _m = _m.rstrip("0")
+            if _m.endswith("."): _m += "0"
+            token = f"{_m}E{int(_e)}"
+        else:
+            token = repr(token)
     if isinstance(token, str) and token and len(token) <= 4096 and all(33 <= ord(c) <= 126 for c in token):
         bearer = token
 
@@ -222,7 +230,7 @@ def subjects_of(node):
     for r in dicts(node.get("results")):
         out += dicts(r.get("subjects"))
     seen, dedup = set(), []
-    for x in out[:200]:  # provider subjectsOf cap
+    for x in out[:5000]:
         k = str(x.get("subjectId") or "")
         if not k or k not in seen:
             seen.add(k); dedup.append(x)

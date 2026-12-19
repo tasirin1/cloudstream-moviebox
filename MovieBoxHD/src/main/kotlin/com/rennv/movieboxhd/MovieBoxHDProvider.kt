@@ -441,7 +441,7 @@ class MovieBoxHDProvider : MainAPI() {
             r.optJSONArray("subjects")?.let { arr -> out += arr.objects() }
         }
         // Raw on purpose: hasNext needs the true page size before dedup.
-        return out
+        return out.take(5000)
     }
 
     private fun JSONArray.objects(): List<JSONObject> =
@@ -492,10 +492,12 @@ class MovieBoxHDProvider : MainAPI() {
 
     /** H5 web recommendations, unsigned. Non-fatal: empty list on any failure. */
     private suspend fun fetchRecommendations(id: String): List<SearchResponse> = try {
-        val text = app.get(
+        val resp = app.get(
             "https://h5-api.aoneroom.com/wefeed-h5api-bff/subject/recommend?subjectId=${Uri.encode(id)}",
             headers = mapOf("User-Agent" to "Mozilla/5.0"),
-        ).body.stringCapped()
+        )
+        if (resp.code != 200) { resp.body?.close(); return emptyList() }
+        val text = resp.body.stringCapped()
         val seenRec = mutableSetOf<String>()
         JSONObject(text).optJSONObject("data")?.optJSONArray("movieItems")?.objects()?.mapNotNull { item ->
             val rid = item.optString("id").takeIf { it.isNotBlank() && it != id && it !in seenRec } ?: return@mapNotNull null
@@ -676,6 +678,7 @@ class MovieBoxHDProvider : MainAPI() {
                 ?.optJSONArray("seasons")?.objects() ?: continue
             var seasonCount = 0
             val seenSeasons = mutableSetOf<Int>()
+            val processedMaxEp = mutableMapOf<Int, Int>()
             for (season in seasons) {
                 val se = season.optInt("se", 1)
                 // Bound server values AND the aggregate: per-field caps
@@ -689,7 +692,10 @@ class MovieBoxHDProvider : MainAPI() {
                 }
                 if (episodes.size >= 10000) break
                 val maxEp = season.optInt("maxEp", 0).coerceIn(0, 10000)
-                for (ep in 1..maxEp) {
+                val already = processedMaxEp[se] ?: 0
+                if (maxEp <= already) continue
+                processedMaxEp[se] = maxEp
+                for (ep in (already + 1)..maxEp) {
                     if (episodes.size >= 10000) break
                     val key = "$sid|$se|$ep"
                     if (!seen.add(key)) continue
@@ -789,13 +795,33 @@ class MovieBoxHDProvider : MainAPI() {
             if (close <= 1) return false
             val inside = authority.substring(1, close)
             if (!inside.contains(":") || inside.any { it !in "0123456789abcdefABCDEF:." }) return false
+            if (inside.count { it == ':' } < 2 && !inside.contains("::")) return false
+            if (inside.contains(":::") || inside.startsWith(":") && !inside.startsWith("::") ||
+                inside.endsWith(":") && !inside.endsWith("::")) return false
+            val low6 = inside.lowercase(Locale.ROOT)
+            if (low6 == "::1" || low6.startsWith("fe8") || low6.startsWith("fe9") ||
+                low6.startsWith("fea") || low6.startsWith("feb") ||
+                low6.startsWith("fc") || low6.startsWith("fd")) return false
             val rest = authority.substring(close + 1)
             if (rest.isNotEmpty() && (!rest.startsWith(":") || rest.drop(1).toIntOrNull() !in 0..65535)) return false
             return true
         }
         val host = authority.substringBefore(":")
         if (":" in authority && authority.substringAfter(":").toIntOrNull() !in 0..65535) return false
-        return host.isNotBlank() && host.contains(".")
+        if (host.isBlank() || !host.contains(".")) return false
+        val labels = host.split(".")
+        if (labels.any { it.isBlank() || it.startsWith("-") || it.endsWith("-") ||
+                it.any { c -> !c.isLetterOrDigit() && c != '-' } }) return false
+        if (labels.all { it.all { c -> c.isDigit() } }) {
+            if (labels.size != 4) return false
+            val octets = labels.map { it.toIntOrNull() ?: return false }
+            if (octets.any { it !in 0..255 }) return false
+            if (octets[0] == 10 || octets[0] == 127 || octets[0] == 0 ||
+                (octets[0] == 172 && octets[1] in 16..31) ||
+                (octets[0] == 192 && octets[1] == 168) ||
+                (octets[0] == 169 && octets[1] == 254)) return false
+        }
+        return true
     }
 
     private fun isPlayableUrl(url: String): Boolean {
