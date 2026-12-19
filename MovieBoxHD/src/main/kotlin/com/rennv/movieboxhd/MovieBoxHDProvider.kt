@@ -402,7 +402,7 @@ class MovieBoxHDProvider : MainAPI() {
     }
 
     private fun qualityOf(raw: String): Int =
-        raw.trim().replace("-", "").replace("_", "").trim('[', ']').take(20000).replace(Regex("\\s*[xX×*]\\s*"), "x").split(',', ';', '|', ' ', '/').mapNotNull { tok ->
+        raw.trim().take(20000).replace("-", "").replace("_", "").trim('[', ']').replace(Regex("\\s*[xX×*]\\s*"), "x").split(',', ';', '|', ' ', '/').mapNotNull { tok ->
             val t = tok.trim().lowercase(Locale.ROOT)
             when {
                 t.startsWith("4k") || t.startsWith("uhd") -> Regex("^(?:uhd|4k)([2-9]\\d{2}|\\d{4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 2160
