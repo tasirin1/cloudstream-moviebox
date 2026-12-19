@@ -59,7 +59,8 @@ def absorb(x_user):
     except Exception:
         return
     if isinstance(t, bool): t = "true" if t else "false"
-    elif isinstance(t, (int, float)): t = str(int(t)) if float(t).is_integer() else repr(t)
+    elif isinstance(t, int): t = str(t)
+    elif isinstance(t, float): t = (repr(t).replace("e+", "E").replace("e-", "E-").replace("e", "E"))
     if isinstance(t, str) and t and len(t) <= 4096 and all(33 <= ord(c) <= 126 for c in t):
         token[0] = t
 
@@ -194,11 +195,27 @@ def playable(url):
         return False
     if len(url) > 8192 or any(ord(c) <= 32 or ord(c) == 127 for c in url):
         return False
-    if not (url.startswith("http://") or url.startswith("https://")):
+    if not (url.lower().startswith("http://") or url.lower().startswith("https://")):
         return False
-    host = url.split("://", 1)[1].split("/")[0].split("?")[0].split("#")[0]
-    if not host or "." not in host:
-        return False
+    authority = url.split("://", 1)[1].split("/")[0].split("?")[0].split("#")[0]
+    if "@" in authority:
+        authority = authority.rsplit("@", 1)[1]
+    if authority.startswith("["):
+        close = authority.find("]")
+        if close <= 1:
+            return False
+        inside = authority[1:close]
+        if ":" not in inside or any(c not in "0123456789abcdefABCDEF:." for c in inside):
+            return False
+        rest = authority[close + 1:]
+        if rest and (not rest.startswith(":") or not rest[1:].isdigit() or int(rest[1:]) > 65535):
+            return False
+    else:
+        host = authority.split(":")[0]
+        if ":" in authority and (not authority.split(":", 1)[1].isdigit() or int(authority.split(":", 1)[1]) > 65535):
+            return False
+        if not host or "." not in host:
+            return False
     u = url.lower()
     return not any(m in u for m in (
         "deprecation", "placeholder", "anti_piracy", "antipiracy", "/ad/",
@@ -382,8 +399,13 @@ if __name__ == "__main__":
     # loudly when H5 breaks, or the regression ships unnoticed.
     try:
         web_root = web_play(SERIES_SID, 1, 1)
-        web_streams = [st for st in dicts((web_root.get("data") or {}).get("streams"))
-                       if playable(st.get("url"))][:30]
+        _seen_w = set()
+        web_streams = []
+        for st in dicts((web_root.get("data") or {}).get("streams")):
+            if playable(st.get("url")) and st["url"] not in _seen_w:
+                _seen_w.add(st["url"]); web_streams.append(st)
+                if len(web_streams) >= 30:
+                    break
     except SystemExit:
         raise
     except Exception as e:

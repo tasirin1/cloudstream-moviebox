@@ -441,7 +441,7 @@ class MovieBoxHDProvider : MainAPI() {
             r.optJSONArray("subjects")?.let { arr -> out += arr.objects() }
         }
         // Raw on purpose: hasNext needs the true page size before dedup.
-        return out.take(200)
+        return out
     }
 
     private fun JSONArray.objects(): List<JSONObject> =
@@ -554,7 +554,7 @@ class MovieBoxHDProvider : MainAPI() {
         }
         val sorted = if (kind == "list") raw.sortedByDescending { it.optString("releaseDate") } else raw
         val list = sorted.mapNotNull { it.toSearchResponse(onlyType, filterContent = true, strictWestern = strictWestern) }
-            .distinctBy { it.url }
+            .distinctBy { it.url }.take(200)
 
         // hasNext from the raw page size: a full page that filters down to
         // empty must not stop pagination.
@@ -567,7 +567,7 @@ class MovieBoxHDProvider : MainAPI() {
             .toString()
         val raw = subjectsOf(dataOf("/wefeed-mobile-bff/subject-api/search/v2", "POST", body))
         val list = raw.mapNotNull { it.toSearchResponse(filterContent = true) }
-            .distinctBy { it.url }
+            .distinctBy { it.url }.take(200)
         return list.toNewSearchResponseList(hasNext = (raw.count { it.optString("subjectId").isBlank() } + raw.map { it.optString("subjectId") }.filter { it.isNotBlank() }.distinct().size) >= 20)
     }
 
@@ -677,14 +677,16 @@ class MovieBoxHDProvider : MainAPI() {
             var seasonCount = 0
             val seenSeasons = mutableSetOf<Int>()
             for (season in seasons) {
-                if (seasonCount >= 100) break
                 val se = season.optInt("se", 1)
                 // Bound server values AND the aggregate: per-field caps
                 // alone still allow 100 seasons x 5000 eps x N dubs.
                 if (se !in 1..100) continue
                 if (season.optInt("maxEp", 0) <= 0) continue
-                if (!seenSeasons.add(se)) continue
-                seasonCount++
+                if (se !in seenSeasons) {
+                    if (seasonCount >= 100) continue
+                    seenSeasons += se
+                    seasonCount++
+                }
                 if (episodes.size >= 10000) break
                 val maxEp = season.optInt("maxEp", 0).coerceIn(0, 10000)
                 for (ep in 1..maxEp) {
@@ -780,8 +782,20 @@ class MovieBoxHDProvider : MainAPI() {
     private fun validHttpUrl(url: String): Boolean {
         if (url.length > 8192 || url.any { it.code <= 32 || it.code == 127 }) return false
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return false
-        val host = url.substringAfter("://", "").substringBefore("/").substringBefore("?").substringBefore("#")
-        return host.isNotBlank() && (host.contains(".") || (host.startsWith("[") && host.contains("]")))
+        var authority = url.substringAfter("://", "").substringBefore("/").substringBefore("?").substringBefore("#")
+        if ("@" in authority) authority = authority.substringAfterLast("@")
+        if (authority.startsWith("[")) {
+            val close = authority.indexOf(']')
+            if (close <= 1) return false
+            val inside = authority.substring(1, close)
+            if (!inside.contains(":") || inside.any { it !in "0123456789abcdefABCDEF:." }) return false
+            val rest = authority.substring(close + 1)
+            if (rest.isNotEmpty() && (!rest.startsWith(":") || rest.drop(1).toIntOrNull() !in 0..65535)) return false
+            return true
+        }
+        val host = authority.substringBefore(":")
+        if (":" in authority && authority.substringAfter(":").toIntOrNull() !in 0..65535) return false
+        return host.isNotBlank() && host.contains(".")
     }
 
     private fun isPlayableUrl(url: String): Boolean {
@@ -828,9 +842,9 @@ class MovieBoxHDProvider : MainAPI() {
                     val quality = stream.optString("resolutions")
                         .split(",").mapNotNull { it.trim().toIntOrNull() }.maxOrNull() ?: 0
                     val cookie = stream.optString("signCookie").takeIf { it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } } ?: ""
-                    val fresh = if (cookie.isNotBlank()) seenSignedLinks.add(link)
-                        else seenLinks.add(link)
-                    if (fresh && streamCount < 30) {
+                    val fresh = streamCount < 30 && (if (cookie.isNotBlank()) seenSignedLinks.add(link)
+                        else seenLinks.add(link))
+                    if (fresh) {
                         streamCount++
                         callback(newSignedStream(link, quality, cookie, dubTag(sid)))
                         found = true

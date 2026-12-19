@@ -58,7 +58,8 @@ def absorb(x_user):
     except Exception:
         return
     if isinstance(token, bool): token = "true" if token else "false"
-    elif isinstance(token, (int, float)): token = str(int(token)) if float(token).is_integer() else repr(token)
+    elif isinstance(token, int): token = str(token)
+    elif isinstance(token, float): token = (repr(token).replace("e+", "E").replace("e-", "E-").replace("e", "E"))
     if isinstance(token, str) and token and len(token) <= 4096 and all(33 <= ord(c) <= 126 for c in token):
         bearer = token
 
