@@ -229,7 +229,8 @@ class _GuardedRedirect(urllib.request.HTTPRedirectHandler):
             raise urllib.error.URLError(f"redirect to non-public host: {newurl}")
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         old_p, new_p = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
-        if new is not None and ((new_p.hostname, new_p.port) != (old_p.hostname, old_p.port)
+        _port = lambda p: p.port or (443 if p.scheme == "https" else 80)
+        if new is not None and ((new_p.hostname, _port(new_p)) != (old_p.hostname, _port(old_p))
                 or (old_p.scheme == "https" and new_p.scheme == "http")):
             new.headers = {k: v for k, v in new.headers.items()
                            if k.lower() not in ("authorization", "x-tr-signature", "x-client-token", "x-client-info", "cookie")}
@@ -381,7 +382,7 @@ def playable(url):
             _head = [int(g, 16) for g in low6.split(":") if g and "." not in g]
             if _head and 0xfec0 <= _head[0] <= 0xfeff:
                 return False
-            _mapped = bool(_head) and (_head[0] == 0xffff or (len(_head) >= 2 and _head[0] == 0x64 and _head[1] == 0xff9b) or (len(_head) == 6 and all(g == 0 for g in _head[:5]) and _head[5] == 0xffff))
+            _mapped = bool(_head) and (_head[0] == 0xffff or _head == [0x64, 0xff9b] or _head == [0x64, 0xff9b, 0, 0, 0, 0] or (len(_head) == 6 and all(g == 0 for g in _head[:5]) and _head[5] == 0xffff) or _head == [0, 0xffff])
             if len(_head) >= 2 and _head[0] == 0x3fff and _head[1] < 0x1000:
                 return False
             if len(_head) == 1 and _head[0] == 0x3fff:
@@ -445,7 +446,7 @@ def playable(url):
             if len(_exp) == 8:
                 if 0xfec0 <= _exp[0] <= 0xfeff:
                     return False
-                _mn = (all(g == 0 for g in _exp[:5]) and _exp[5] == 0xffff) or (_exp[0] == 0x64 and _exp[1] == 0xff9b and _exp[2] == 0)
+                _mn = (all(g == 0 for g in _exp[:5]) and _exp[5] == 0xffff) or (all(g == 0 for g in _exp[:4]) and _exp[4] == 0xffff and _exp[5] == 0) or (_exp[0] == 0x64 and _exp[1] == 0xff9b and all(g == 0 for g in _exp[2:6]))
                 if not _mn and not 0x2000 <= _exp[0] <= 0x3fff:
                     return False
                 if _exp[0] == 0x3fff and _exp[1] < 0x1000:
@@ -657,7 +658,7 @@ if __name__ == "__main__":
         return False
     def _usable_dubs(o):
         return any(clean_id(d.get("subjectId")) not in (None, str(SID)) for d in dicts((o or {}).get("dubs")))
-    if not detail or not detail.get("detailUrl") or not _usable_det(detail) or not _usable_dubs(detail):
+    if True:
         try:
             _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}&detail=1")
         except SystemExit:
@@ -666,10 +667,8 @@ if __name__ == "__main__":
         if isinstance(_alt, dict):
             if not detail.get("detailUrl") and _alt.get("detailUrl"):
                 detail["detailUrl"] = _alt["detailUrl"]
-            if not _usable_det(detail) and _usable_det(_alt):
-                detail["resourceDetectors"] = _alt["resourceDetectors"]
-            if not _usable_dubs(detail) and _usable_dubs(_alt):
-                detail["dubs"] = _alt["dubs"]
+            detail["resourceDetectors"] = dicts(detail.get("resourceDetectors")) + dicts(_alt.get("resourceDetectors"))
+            detail["dubs"] = dicts(detail.get("dubs")) + dicts(_alt.get("dubs"))
     check(detail, f"detail empty for SID {SID} (content rotated?)")
     # Same sources as provider detector path: resourceLink, url, and
     # downloadUrl (movie only, which SID is).

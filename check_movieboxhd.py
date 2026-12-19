@@ -129,12 +129,12 @@ def opt_int(v, default=0):
         if "_" in v:
             return default
         try:
-            n = int(v.strip(), 10)
+            n = int(v.strip(''.join(chr(c) for c in range(33))), 10)
             if -2**63 <= n < 2**63:
                 return ((n + 2**31) % 2**32) - 2**31
         except ValueError:
             pass
-        t = v.strip()
+        t = v.strip(''.join(chr(c) for c in range(33)))
         if t in ("NaN", "+NaN", "-NaN"):
             return 0
         if t in ("Infinity", "+Infinity"):
@@ -373,6 +373,10 @@ def data_of(root, allow_subject=True):
     if isinstance(root, dict):
         for key in ("data", "subject"):
             val = root.get(key)
+            if isinstance(val, dict) and val:
+                return val
+        for key in ("data", "subject"):
+            val = root.get(key)
             if isinstance(val, dict):
                 return val
     return {}
@@ -433,11 +437,11 @@ def main():
             _raw = take16(ktrim(java_str(x.get("title"))), 20000)
             if not ktrim(_raw):
                 _raw = take16(ktrim(java_str(x.get("name"))), 20000)
-            _t = take16(ktrim(_raw), 500)
+            _t = take16(ktrim(_raw), 20000)
             if not _t:
                 return False
-            _hay = (_t + " " + take16(take16(ktrim(java_str(x.get("countryName"))), 2000), 200).lower().replace(".", "")
-                    + " " + take16(take16(ktrim(java_str(x.get("genre"))), 2000), 1000).lower()).lower()
+            _hay = (_t + " " + take16(ktrim(java_str(x.get("countryName"))), 20000).lower().replace(".", "")
+                    + " " + take16(ktrim(java_str(x.get("genre"))), 20000).lower()).lower()
             return not _india.search(_hay)
         _seen_c = set(); _cands = []
         for s in subjects_of(d):
@@ -582,9 +586,9 @@ def main():
         return java_str(v)
     usable = [i for i in items if clean_id(i.get("id"))
               and clean_id(i.get("id")) != clean_id(sid) and ktrim(_s(i.get("name")))
-              and not india.search((take16(ktrim(_s(i.get("name"))), 500) + " "
-                                    + take16(ktrim(take16(_s(i.get("countryName")), 2000)), 200).lower().replace(".", "")
-                                    + " " + take16(ktrim(take16(_s(i.get("genre")), 2000)), 1000).lower()).lower())]
+              and not india.search((take16(ktrim(_s(i.get("name"))), 20000) + " "
+                                    + take16(ktrim(_s(i.get("countryName"))), 20000).lower().replace(".", "")
+                                    + " " + take16(ktrim(_s(i.get("genre"))), 20000).lower()).lower())]
     check(usable, f"recommend movieItems has no usable id/name rows ({len(items)} items)")
 
     print(f"OK series={str(sid)[:20]} dubs={len(dubs)} epRows={len(valid)}/{len(rows)} recs={len(usable)}/{len(items)}")

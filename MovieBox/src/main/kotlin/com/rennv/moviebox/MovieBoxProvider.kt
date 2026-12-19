@@ -393,7 +393,7 @@ class MovieBoxProvider : MainAPI() {
                 bootstrapFailedAt = System.currentTimeMillis()
                 throw e
             }
-            bootstrapTriedGen = gen
+            bootstrapTriedGen = maxOf(gen, bootstrapRoundGen).takeIf { it == identityGen } ?: gen
             bootstrapTriedAt = System.currentTimeMillis()
             synchronized(identityLock) {
                 if (bearerGen == identityGen) bearer else null
@@ -403,7 +403,7 @@ class MovieBoxProvider : MainAPI() {
 
     private suspend fun dataOf(pathWithQuery: String, method: String = "GET", body: String? = null): JSONObject? {
         val root = request(pathWithQuery, method, body)
-        return root.optJSONObject("data") ?: root.optJSONObject("subject")
+        return root.optJSONObject("data")?.takeIf { it.length() > 0 } ?: root.optJSONObject("subject") ?: root.optJSONObject("data")
     }
 
     /** Optional/fallback paths: failure means "no data", never fatal. */
@@ -490,9 +490,11 @@ class MovieBoxProvider : MainAPI() {
                     if (!prev.has(key) || prev.isNull(key) ||
                         ((prev.optString(key).isBlank() || prev.optString(key) in listOf("{}", "[]") ||
                             prev.optJSONObject(key)?.let { obj ->
-                                val ks = obj.keys(); var allBlank = true
-                                while (ks.hasNext()) { if (obj.optString(ks.next()).isNotBlank()) allBlank = false }
-                                allBlank
+                                obj.optString("url").isBlank() &&
+                                    o.optJSONObject(key)?.optString("url")?.isNotBlank() == true
+                            } == true ||
+                            prev.optJSONArray(key)?.let { arr ->
+                                (0 until arr.length()).all { arr.optString(it).isBlank() }
                             } == true) &&
                             o.optString(key).isNotBlank() && o.optString(key) !in listOf("{}", "[]"))) {
                         prev.put(key, o.opt(key))
@@ -565,7 +567,7 @@ class MovieBoxProvider : MainAPI() {
         val seenRec = mutableSetOf<String>()
         JSONObject(text).optJSONObject("data")?.optJSONArray("movieItems")?.objects()?.asSequence()?.mapNotNull { item ->
             val rid = cleanId(item.optString("id"))?.takeIf { it != id && it !in seenRec } ?: return@mapNotNull null
-            val rname = item.optString("name").trim().take(500).takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val rname = item.optString("name").trim().take(20000).takeIf { it.isNotBlank() } ?: return@mapNotNull null
             // Recommendations obey the same content filter as home/search.
             val probe = JSONObject().put("title", rname)
                 .put("countryName", item.optString("countryName"))
@@ -644,7 +646,7 @@ class MovieBoxProvider : MainAPI() {
         val id = if (raw.contains("://") || raw.contains("/"))
             Regex("""\d{10,}""").find(raw)?.value ?: raw else raw
         val root = request("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
-        val data = root.optJSONObject("data") ?: root.optJSONObject("subject") ?: JSONObject()
+        val data = root.optJSONObject("data")?.takeIf { it.length() > 0 } ?: root.optJSONObject("subject") ?: root.optJSONObject("data") ?: JSONObject()
         val titleRaw = data.optString("title").trim().ifBlank { data.optString("name").trim() }.take(1000)
         // Strip a trailing " [tag]" only; "[REC]" is a real title.
         val trimmedTitle = titleRaw.trim()
@@ -961,8 +963,10 @@ class MovieBoxProvider : MainAPI() {
                     .mapNotNull { it.toIntOrNull(16) }
                 if (headGroups.firstOrNull() in 0xfec0..0xfeff) return false
                 val mappedOrNat64 = headGroups.firstOrNull() == 0xffff ||
-                    (headGroups.size >= 2 && headGroups[0] == 0x64 && headGroups[1] == 0xff9b) ||
-                    (headGroups.size == 6 && headGroups.take(5).all { it == 0 } && headGroups[5] == 0xffff)
+                    headGroups == listOf(0x64, 0xff9b) ||
+                    headGroups == listOf(0x64, 0xff9b, 0, 0, 0, 0) ||
+                    (headGroups.size == 6 && headGroups.take(5).all { it == 0 } && headGroups[5] == 0xffff) ||
+                    headGroups == listOf(0, 0xffff)
                 if (headGroups.size >= 2 && headGroups[0] == 0x3fff && headGroups[1] < 0x1000) return false
                 if (headGroups.size == 1 && headGroups[0] == 0x3fff) return false
                 if (low6.startsWith("::") && !low6.startsWith("::ffff:") && !mappedOrNat64) return false
@@ -1013,7 +1017,8 @@ class MovieBoxProvider : MainAPI() {
                 if (expanded.size == 8) {
                     if (expanded[0] in 0xfec0..0xfeff) return false
                     val mappedNat = (expanded.take(5).all { it == 0 } && expanded[5] == 0xffff) ||
-                        (expanded[0] == 0x64 && expanded[1] == 0xff9b && expanded[2] == 0)
+                        (expanded.take(4).all { it == 0 } && expanded[4] == 0xffff && expanded[5] == 0) ||
+                        (expanded[0] == 0x64 && expanded[1] == 0xff9b && expanded.subList(2, 6).all { it == 0 })
                     if (!mappedNat && expanded[0] !in 0x2000..0x3fff) return false
                     if (expanded[0] == 0x3fff && expanded[1] < 0x1000) return false
                     if (expanded[0] == 0x64 && expanded[1] == 0xff9b && expanded[2] == 1) return false
@@ -1090,7 +1095,7 @@ class MovieBoxProvider : MainAPI() {
 
     private fun isPlayableUrl(url: String): Boolean {
         if (!validHttpUrl(url)) return false
-        val u = url.lowercase(Locale.ROOT)
+        val u = url.lowercase(Locale.ROOT).replace("\\", "/")
         // ponytail: drop known placeholder/ad clips; extend if log shows other markers
         return !u.contains("deprecation") && !u.contains("placeholder") && !u.contains("anti_piracy") && !u.contains("antipiracy") && !u.contains("/ad/") &&
             !u.contains("macdn.aoneroom.com/other/") // ponytail: site 23s bumper; extend when CDN path changes
