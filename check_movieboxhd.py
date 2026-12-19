@@ -53,6 +53,21 @@ def canonical_url(url):
     q = "&".join(f"{k}={v}" for k in names for k2, v in pairs if k2 == k)
     return f"{p.path}?{q}" if names else p.path
 
+def _java_float(v):
+    if v != v:
+        return "NaN"
+    if v in (float("inf"), float("-inf")):
+        return "Infinity" if v > 0 else "-Infinity"
+    ax = abs(v)
+    if ax != 0 and (ax >= 1e7 or ax < 1e-3):
+        m, e = f"{v:.15e}".split("e")
+        m = m.rstrip("0")
+        if m.endswith("."):
+            m += "0"
+        return f"{m}E{int(e)}"
+    return repr(v)
+
+
 def absorb(x_user):
     global bearer
     if not x_user or not json_depth_ok(x_user):
@@ -64,14 +79,7 @@ def absorb(x_user):
     if isinstance(token, bool): token = "true" if token else "false"
     elif isinstance(token, int): token = str(token)
     elif isinstance(token, float):
-        _ax = abs(token)
-        if _ax != 0 and (_ax >= 1e7 or _ax < 1e-3):
-            _m, _e = f"{token:.15e}".split("e")
-            _m = _m.rstrip("0")
-            if _m.endswith("."): _m += "0"
-            token = f"{_m}E{int(_e)}"
-        else:
-            token = repr(token)
+        token = java_float_str(token) if 'java_float_str' in globals() else _java_float(token)
     if isinstance(token, str) and token and len(token) <= 4096 and all(33 <= ord(c) <= 126 for c in token):
         bearer = token
 
@@ -126,16 +134,14 @@ def java_str(v):
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, int):
-        return str(v) if abs(v) < 2**63 else java_str(float(v))
+        if abs(v) < 2**63:
+            return str(v)
+        try:
+            return _java_float(float(v))
+        except OverflowError:
+            return "Infinity" if v > 0 else "-Infinity"
     if isinstance(v, float):
-        ax = abs(v)
-        if ax != 0 and (ax >= 1e7 or ax < 1e-3):
-            m, e = f"{v:.15e}".split("e")
-            m = m.rstrip("0")
-            if m.endswith("."):
-                m += "0"
-            return f"{m}E{int(e)}"
-        return repr(v)
+        return _java_float(v)
     return v if isinstance(v, str) else ""
 
 def clean_id(v):

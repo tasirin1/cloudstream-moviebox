@@ -473,8 +473,8 @@ class MovieBoxHDProvider : MainAPI() {
         return out
     }
 
-    private fun JSONArray.objects(): List<JSONObject> =
-        (0 until minOf(length(), 10000)).mapNotNull { optJSONObject(it) }
+    private fun JSONArray.objects(limit: Int = 10000): List<JSONObject> =
+        (0 until minOf(length(), limit)).mapNotNull { optJSONObject(it) }
 
     private val westernCountries = setOf(
         "united states", "usa", "united kingdom", "uk", "canada", "australia", "new zealand",
@@ -1055,10 +1055,9 @@ class MovieBoxHDProvider : MainAPI() {
                 .substringBefore("?").substringBefore("#").trimEnd('/').substringAfterLast("/")
             return seg.isNotBlank() && seg.length <= 500
         }
-        if (detail == null || !usableDetailPath(detail) ||
-            !usableDetectors(detail) || !usableDubs(detail)) {
-            // Merge, don't replace: keep whichever fields the first
-            // response already had (detectors or detailUrl).
+        run {
+            // Always merge detail=1 (parity with load): dubs can be split
+            // across the two responses. Merge, don't replace.
             dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")
                 ?.let { alt ->
                     val cur = detail
@@ -1127,11 +1126,12 @@ class MovieBoxHDProvider : MainAPI() {
         }
 
         var detectorLinks = 0
+        var detectorScanned = 0
         run detectorScan@{
         detail?.optJSONArray("resourceDetectors")?.objects()?.forEach { detector ->
-            if (detectorLinks >= 2500) return@detectorScan
+            if (detectorLinks >= 2500 || detectorScanned >= 20000) return@detectorScan
             detector.optJSONArray("resolutionList")?.objects()?.forEach { res ->
-                if (detectorLinks >= 2500) return@detectorScan
+                if (detectorLinks >= 2500 || ++detectorScanned > 20000) return@detectorScan
                 val resEpisode = res.optInt("episode", res.optInt("ep", 0))
                 val resSeason = res.optInt("se", 0)
                 // Episode may be plain (5), season*100+ep (205) or
@@ -1176,7 +1176,7 @@ class MovieBoxHDProvider : MainAPI() {
                 if (resourceCount >= 100) return@forEach
                 // Captions count even when this item's link is a
                 // placeholder; a playable link may come from elsewhere.
-                item.optJSONArray("extCaptions")?.objects()?.forEach { captionCallback(it, subtitleCallback, seenSubs) }
+                if (seenSubs.size < 500) item.optJSONArray("extCaptions")?.objects(500)?.forEach { captionCallback(it, subtitleCallback, seenSubs) }
                 val link = item.optString("resourceLink").takeIf { isPlayableUrl(it) }
                     ?: item.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
                 if (seenLinks.add(link)) {

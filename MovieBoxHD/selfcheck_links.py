@@ -55,6 +55,21 @@ def new_identity():
         "sp_code": ""}, separators=(",", ":"))
 
 
+def _java_float(v):
+    if v != v:
+        return "NaN"
+    if v in (float("inf"), float("-inf")):
+        return "Infinity" if v > 0 else "-Infinity"
+    ax = abs(v)
+    if ax != 0 and (ax >= 1e7 or ax < 1e-3):
+        m, e = f"{v:.15e}".split("e")
+        m = m.rstrip("0")
+        if m.endswith("."):
+            m += "0"
+        return f"{m}E{int(e)}"
+    return repr(v)
+
+
 def absorb(x_user):
     if not x_user or not json_depth_ok(x_user):
         return
@@ -65,14 +80,7 @@ def absorb(x_user):
     if isinstance(t, bool): t = "true" if t else "false"
     elif isinstance(t, int): t = str(t)
     elif isinstance(t, float):
-        _ax = abs(t)
-        if _ax != 0 and (_ax >= 1e7 or _ax < 1e-3):
-            _m, _e = f"{t:.15e}".split("e")
-            _m = _m.rstrip("0")
-            if _m.endswith("."): _m += "0"
-            t = f"{_m}E{int(_e)}"
-        else:
-            t = repr(t)
+        t = _java_float(t)
     if isinstance(t, str) and t and len(t) <= 4096 and all(33 <= ord(c) <= 126 for c in t):
         token[0] = t
 
@@ -100,13 +108,13 @@ def clean_id(v):
         v = "true" if v else "false"
     if isinstance(v, (list, dict)):
         v = json.dumps(v, separators=(",", ":"), ensure_ascii=False)
-    if isinstance(v, float) or (isinstance(v, int) and abs(v) >= 2**63):
-        v = float(v); ax = abs(v)
-        if ax != 0 and (ax >= 1e7 or ax < 1e-3):
-            m, e = f"{v:.15e}".split("e"); m = m.rstrip("0")
-            s = f"{m + '0' if m.endswith('.') else m}E{int(e)}"
-        else:
-            s = repr(v)
+    if isinstance(v, float):
+        s = _java_float(v)
+    elif isinstance(v, int) and abs(v) >= 2**63:
+        try:
+            s = _java_float(float(v))
+        except OverflowError:
+            s = "Infinity" if v > 0 else "-Infinity"
     else:
         s = str(v).strip()
     if not s or len(s) > 100 or any(c == "|" or ord(c) <= 32 or ord(c) == 127 for c in s):
