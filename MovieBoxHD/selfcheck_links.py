@@ -368,7 +368,7 @@ def playable(url):
         return False
     if not (url.lower().startswith("http://") or url.lower().startswith("https://")):
         return False
-    authority = url.split("://", 1)[1].split("/")[0].split("?")[0].split("#")[0]
+    authority = url.split("://", 1)[1].split("/")[0].split("\\")[0].split("?")[0].split("#")[0]
     if "@" in authority:
         return False
     if authority.startswith("["):
@@ -400,7 +400,7 @@ def playable(url):
             _head = [int(g, 16) for g in low6.split(":") if g and "." not in g]
             if _head and 0xfec0 <= _head[0] <= 0xfeff:
                 return False
-            _mapped = bool(_head) and (_head[0] == 0xffff or _head == [0x64, 0xff9b] or _head == [0x64, 0xff9b, 0, 0, 0, 0] or (len(_head) == 6 and all(g == 0 for g in _head[:5]) and _head[5] == 0xffff) or _head == [0, 0xffff])
+            _mapped = bool(_head) and (_head[0] == 0xffff or _head == [0x64, 0xff9b] or _head == [0x64, 0xff9b, 0, 0, 0, 0] or (len(_head) == 6 and all(g == 0 for g in _head[:5]) and _head[5] == 0xffff) or _head == [0, 0xffff] or _head == [0, 0, 0xffff] or _head == [0x64, 0xff9b, 0])
             if len(_head) >= 2 and _head[0] == 0x3fff and _head[1] < 0x1000:
                 return False
             if len(_head) == 1 and _head[0] == 0x3fff:

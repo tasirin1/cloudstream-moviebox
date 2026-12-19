@@ -7,7 +7,7 @@ Mirrors the provider: random device identity, host fallback, one identity
 rotation on soft-ban (401/406/441). Failures raise SystemExit with the
 actual host/status, never a bare assert (asserts vanish under python3 -O).
 """
-import argparse, re, base64, hashlib, hmac, json, sys, time, urllib.error, urllib.parse, urllib.request, uuid
+import argparse, re, base64, codecs, hashlib, hmac, json, sys, time, urllib.error, urllib.parse, urllib.request, uuid
 
 DEADLINE = None  # set in main(): whole run, not per request
 
