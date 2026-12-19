@@ -350,11 +350,14 @@ class MovieBoxHDProvider : MainAPI() {
         if (title.isBlank()) return false
         val country = optString("countryName").trim().lowercase()
         val genre = optString("genre").lowercase()
-        val hay = "$title $country $genre"
+        val hay = "$title $country $genre".lowercase()
         val indiaJunk = listOf("india","pakistan","bangladesh","nepal","sri lanka","bollywood","hindi","tamil","telugu","malayalam","kannada","punjabi","bhojpuri","marathi","gujarati")
-        if (indiaJunk.any { hay.contains(it) }) return false
+        // Whole words only: "indiana jones" must not match "india".
+        if (indiaJunk.any { Regex("\\b" + Regex.escape(it) + "\\b").containsMatchIn(hay) }) return false
         if (country.isBlank()) return true // keep unknowns, only block india signals above
-        if (strictWestern) return westernCountries.any { country == it || country.contains(it) }
+        if (strictWestern) return westernCountries.any {
+            country == it || Regex("\\b" + Regex.escape(it) + "\\b").containsMatchIn(country)
+        }
         return true
     }
 
