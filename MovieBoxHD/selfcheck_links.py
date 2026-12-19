@@ -645,7 +645,7 @@ def data_of(root, allow_subject=True):
                 _subj = root.get("subject")
                 if isinstance(_subj, dict) and _subj is not root.get(key):
                     for _k, _v in _subj.items():
-                        if _k not in val or not ktrim(java_str(val[_k])) or java_str(val[_k]) in ("{}", "[]", "0", "[{}]", '[{"subjectId":""}]', '{"url":""}'):
+                        if _k not in val or not ktrim(java_str(val[_k])) or java_str(val[_k]).replace(' ', '') in ("{}", "[]", "0", "null", "[{}]", '[{"subjectId":""}]', '{"url":""}') or (_k == 'cover' and not java_str(val[_k]).startswith('http') and not (isinstance(val[_k], dict) and java_str(val[_k].get('url')).startswith('http'))):
                             val[_k] = _v
                 return val
         for key in ("subject", "data"):
@@ -818,12 +818,12 @@ if __name__ == "__main__":
     bumper_note = f"bumper filtered ({len(streams)} streams)"
     try:
         _res = data_of(request(f"/wefeed-mobile-bff/subject-api/resource?subjectId={SERIES_SID}&se=1&ep=1&page=1"))
-        check(isinstance(_res.get("list"), list), "resource list missing (schema changed?)")
+        check(any(playable(_i.get("resourceLink") or _i.get("url")) for _i in dicts(_res.get("list"))), "resource no playable link (schema changed?)")
     except SystemExit as e:
         raise SystemExit(f"FAIL: resource: {e}")
     try:
-        _cap = data_of(request(f"/wefeed-h5api-bff/subject/get-stream-captions?subjectId={SERIES_SID}&id=&se=1&ep=1"))
-        check(isinstance(_cap.get("extCaptions", []), list), "captions extCaptions not list")
+        _cap = data_of(request(f"/wefeed-mobile-bff/subject-api/get-stream-captions?streamId="))
+        check(isinstance(_cap.get("extCaptions"), list), "captions extCaptions missing")
     except SystemExit:
         print("WARN: caption endpoint failed; provider merges three endpoints")
     # Provider webPlay is non-fatal, but this schema check must fail
