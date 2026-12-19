@@ -810,8 +810,7 @@ class MovieBoxHDProvider : MainAPI() {
             }
         }
         if (episodes.isEmpty()) {
-                episodes += newEpisode("$id|1|1", { this.season = 1; this.episode = 1; this.name = "Episode 1" }, false)
-            }
+            episodes += newEpisode("$id|1|1", { this.season = 1; this.episode = 1; this.name = "Episode 1" }, false)
         }
 
         return newTvSeriesLoadResponse(title, "$id|0|0", TvType.TvSeries, episodes) {
