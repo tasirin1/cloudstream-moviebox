@@ -350,7 +350,7 @@ class MovieBoxHDProvider : MainAPI() {
             // Reject poison tokens (control chars / absurd length would
             // make OkHttp refuse every later Authorization header).
             JSONObject(xUser).optString("token")
-                .takeIf { it.isNotBlank() && it.length <= 4096 && it.all { c -> c.code in 33..126 } }
+                .takeIf { it.isNotBlank() && !it.equals("null", true) && it.length <= 4096 && it.all { c -> c.code in 33..126 } }
                 ?.let { token ->
                 synchronized(identityLock) {
                     if (identityGen == gen) {
