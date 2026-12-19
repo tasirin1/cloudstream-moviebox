@@ -675,6 +675,7 @@ class MovieBoxHDProvider : MainAPI() {
             val seasons = dataOfOrNull("/wefeed-mobile-bff/subject-api/season-info?subjectId=${Uri.encode(sid)}")
                 ?.optJSONArray("seasons")?.objects() ?: continue
             var seasonCount = 0
+            val seenSeasons = mutableSetOf<Int>()
             for (season in seasons) {
                 if (seasonCount >= 100) break
                 val se = season.optInt("se", 1)
@@ -682,6 +683,7 @@ class MovieBoxHDProvider : MainAPI() {
                 // alone still allow 100 seasons x 5000 eps x N dubs.
                 if (se !in 1..100) continue
                 if (season.optInt("maxEp", 0) <= 0) continue
+                if (!seenSeasons.add(se)) continue
                 seasonCount++
                 if (episodes.size >= 10000) break
                 val maxEp = season.optInt("maxEp", 0).coerceIn(0, 10000)
@@ -702,13 +704,14 @@ class MovieBoxHDProvider : MainAPI() {
             // season-info failing must not hide later episodes.
             val list = mutableListOf<JSONObject>()
             var fpage = 1
-            while (fpage <= 10 && list.size < 10000) {
+            while (fpage <= 10) {
                 val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(id)}&se=1&ep=1&page=$fpage") ?: break
                 list += res.optJSONArray("list")?.objects() ?: emptyList()
                 if (res.optJSONObject("pager")?.optBoolean("hasMore") != true) break
                 fpage++
             }
-            for (item in list.take(10000)) {
+            for (item in list) {
+                if (episodes.size >= 10000) break
                 val rawEp = item.optInt("episode", item.optInt("ep", 0))
                 if (rawEp <= 0) continue
                 val itemSe = item.optInt("se", 0)
@@ -776,9 +779,9 @@ class MovieBoxHDProvider : MainAPI() {
 
     private fun validHttpUrl(url: String): Boolean {
         if (url.length > 8192 || url.any { it.code <= 32 || it.code == 127 }) return false
-        if (!url.startsWith("http://") && !url.startsWith("https://")) return false
+        if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return false
         val host = url.substringAfter("://", "").substringBefore("/").substringBefore("?").substringBefore("#")
-        return host.isNotBlank() && host.contains(".")
+        return host.isNotBlank() && (host.contains(".") || (host.startsWith("[") && host.contains("]")))
     }
 
     private fun isPlayableUrl(url: String): Boolean {
@@ -819,8 +822,7 @@ class MovieBoxHDProvider : MainAPI() {
             val captionSeen = mutableSetOf<String>()
             var streamCount = 0
             streams.forEach { stream ->
-                if (streamCount >= 30) return@forEach
-                if (isPlayableUrl(stream.optString("url"))) streamCount++
+                if (streamCount >= 30 && captionBudget <= 0) return@forEach
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) }
                 if (link != null) {
                     val quality = stream.optString("resolutions")
@@ -828,7 +830,8 @@ class MovieBoxHDProvider : MainAPI() {
                     val cookie = stream.optString("signCookie").takeIf { it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } } ?: ""
                     val fresh = if (cookie.isNotBlank()) seenSignedLinks.add(link)
                         else seenLinks.add(link)
-                    if (fresh) {
+                    if (fresh && streamCount < 30) {
+                        streamCount++
                         callback(newSignedStream(link, quality, cookie, dubTag(sid)))
                         found = true
                     }
@@ -894,7 +897,6 @@ class MovieBoxHDProvider : MainAPI() {
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()?.forEach { stream ->
                 if (webCount >= 30) return@forEach
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
-                webCount++
                 // One file, one label: the highest listed resolution. Sending
                 // the same URL once per resolution only fakes quality choices.
                 val quality = stream.optString("resolutions").split(",")
@@ -902,6 +904,7 @@ class MovieBoxHDProvider : MainAPI() {
                     .maxOrNull() ?: 0
                 // series H5 CDN needs movie-box.co Referer; api6 mobile CDN rejects it
                 if (seenLinks.add(link)) {
+                    webCount++
                     callback(newVideoLink(link, quality, mapOf("Referer" to "$WEB_HOST/"), dubTag(id)))
                     found = true
                 }
@@ -957,8 +960,8 @@ class MovieBoxHDProvider : MainAPI() {
                 item.optJSONArray("extCaptions")?.objects()?.forEach { captionCallback(it, subtitleCallback, seenSubs) }
                 val link = item.optString("resourceLink").takeIf { isPlayableUrl(it) }
                     ?: item.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
-                resourceCount++
                 if (seenLinks.add(link)) {
+                    resourceCount++
                     callback(newVideoLink(link, item.optInt("resolution", 0), dub = dubTag(sid)))
                     found = true
                 }

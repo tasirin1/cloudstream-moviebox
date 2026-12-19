@@ -261,6 +261,13 @@ def main():
                 continue
             if str(cand.get("subjectId") or "") != str(s["subjectId"]):
                 continue
+            if not dicts(cand.get("dubs")):
+                try:
+                    _alt = data_of(request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(s['subjectId']))}&detail=1"))
+                    if dicts(_alt.get("dubs")):
+                        cand = {**cand, "dubs": _alt["dubs"]}
+                except SystemExit:
+                    pass
             # Provider cap id+7 applies after dedup/self filtering.
             _seen_d = {str(s["subjectId"])}
             cand_dubs = []

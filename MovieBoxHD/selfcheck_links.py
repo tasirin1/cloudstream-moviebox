@@ -240,9 +240,9 @@ def range_ok(url, headers=None, _depth=0):
                 if b"<MPD" not in body:
                     return False
                 blob = body + r.read(65536)
-                m = re.search(rb'''mediaPresentationDuration\s*=\s*["']P(?:([0-9]+(?:\.[0-9]+)?)W)?(?:([0-9]+(?:\.[0-9]+)?)D)?(?:T(?:([0-9]+(?:\.[0-9]+)?)H)?(?:([0-9]+(?:\.[0-9]+)?)M)?(?:([0-9]+(?:\.[0-9]+)?)S)?)?["']''', blob)
+                m = re.search(rb'''mediaPresentationDuration\s*=\s*["']P(?:([0-9]+(?:\.[0-9]+)?)Y)?(?:([0-9]+(?:\.[0-9]+)?)M)?(?:([0-9]+(?:\.[0-9]+)?)W)?(?:([0-9]+(?:\.[0-9]+)?)D)?(?:T(?:([0-9]+(?:\.[0-9]+)?)H)?(?:([0-9]+(?:\.[0-9]+)?)M)?(?:([0-9]+(?:\.[0-9]+)?)S)?)?["']''', blob)
                 if m and any(m.groups()):
-                    secs = float(m.group(1) or 0) * 604800 + float(m.group(2) or 0) * 86400 + float(m.group(3) or 0) * 3600 + float(m.group(4) or 0) * 60 + float(m.group(5) or 0)
+                    secs = float(m.group(1) or 0) * 31536000 + float(m.group(2) or 0) * 2592000 + float(m.group(3) or 0) * 604800 + float(m.group(4) or 0) * 86400 + float(m.group(5) or 0) * 3600 + float(m.group(6) or 0) * 60 + float(m.group(7) or 0)
                     return secs > 60
                 return b"mediaPresentationDuration" not in blob
             if any(t in ctype for t in ("text/html", "application/json", "text/plain", "xml")):
@@ -363,7 +363,7 @@ if __name__ == "__main__":
         nested = dicts((play.get("data") or {}).get("streams")) if isinstance(play.get("data"), dict) else []
         if nested:
             streams = nested
-    streams = streams[:30]  # provider cap applies after source choice
+    streams = [st for st in streams if playable(st.get("url"))][:30] or streams[:30]
     check(streams, "play-info returned no streams (schema changed?)")
     check(any(playable(st.get("url")) for st in streams),
           "play-info streams all bumper/placeholder (no playable stream)")
