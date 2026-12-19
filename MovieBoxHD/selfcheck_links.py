@@ -471,8 +471,8 @@ if __name__ == "__main__":
     _root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}")
     detail = next((_root[k] for k in ("data","subject") if isinstance(_root.get(k), dict)), None) if isinstance(_root, dict) else None
     detail = detail if isinstance(detail, dict) else {}
-    _usable_scanned = [0]
     def _usable_det(o):
+        _usable_scanned = [0]
         for d in dicts((o or {}).get("resourceDetectors")):
             if playable(d.get("downloadUrl")):
                 return True
