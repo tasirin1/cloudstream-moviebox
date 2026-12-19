@@ -1141,8 +1141,8 @@ class MovieBoxProvider : MainAPI() {
         val hostLow = host.lowercase(Locale.ROOT)
         if (hostLow == "localhost" || hostLow.endsWith(".localhost") ||
             hostLow == "localhost.localdomain" || hostLow.endsWith(".localhost.localdomain") ||
-            hostLow == "home.arpa" || hostLow == "fritz.box" || hostLow == "router.asus.com" || hostLow == "tplinkwifi.net" || hostLow.endsWith("fritz.box") || hostLow.endsWith("router.asus.com") || hostLow.endsWith("tplinkwifi.net") || hostLow.endsWith("routerlogin.net") || hostLow.endsWith("routerlogin.com") || hostLow == "speedport.ip" || hostLow.endsWith("freebox.fr") ||
-            listOf(".local", ".localdomain", ".private", ".home.arpa", ".internal", ".onion", ".invalid", ".test", ".example", ".lan", ".home", ".corp", ".intranet", ".alt")
+            hostLow == "home.arpa" || hostLow == "fritz.box" || hostLow == "router.asus.com" || hostLow == "tplinkwifi.net" || hostLow.endsWith("fritz.box") || hostLow.endsWith("router.asus.com") || hostLow.endsWith("tplinkwifi.net") || hostLow.endsWith("routerlogin.net") || hostLow.endsWith("routerlogin.com") || hostLow == "speedport.ip" || hostLow.endsWith("freebox.fr") || hostLow.endsWith("asusrouter.com") || hostLow.endsWith("miwifi.com") || hostLow.endsWith("tplinkmodem.net") ||
+            listOf(".local", ".localdomain", ".private", ".router", ".home.arpa", ".internal", ".onion", ".invalid", ".test", ".example", ".lan", ".home", ".corp", ".intranet", ".alt")
                 .any { hostLow.endsWith(it) }) return false
         val labels = host.split(".")
         if (labels.any { it.length > 63 }) return false
