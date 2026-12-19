@@ -59,7 +59,7 @@ def json_loads_strict(t):
                 _u = re.sub(r'/\*.*?\*/', '', _t, flags=re.S)
                 _u = re.sub(r'([{,;]\s*)([A-Za-z_][\w]*)(\s*)[:=]', r'\1"\2"\3:', _u)
                 _u = re.sub(r',\s*([}\]])', r'\1', _u.replace(';', ','))
-                _u = re.sub(r':\s*([A-Za-z_][\w :/.\-@+#%&?=]*?)(\s*[,}])', r': "\1"\2', _u)
+                _u = re.sub(r':\s*([A-Za-z_][\w :/.\-@+#%&?=\']*?)(\s*[,}])', r': "\1"\2', _u)
                 _u = re.sub(chr(34)+chr(0)+r'(\d+)'+chr(0)+chr(34), lambda m: _qs[int(m.group(1))], _u)
                 obj, _ = json.JSONDecoder(parse_constant=_reject_const).raw_decode(_u.lstrip())
                 return obj
