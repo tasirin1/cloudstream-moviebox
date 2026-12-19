@@ -107,7 +107,7 @@ subprojects {
         implementation(kotlin("stdlib"))
         implementation("com.github.Blatzar:NiceHttp:8b37c52dde19c8ad3a57e51498c2856d3518be6c") // 0.4.16, pinned by commit
         implementation("org.jsoup:jsoup:1.22.1")
-        implementation("androidx.annotation:annotation:1.9.1")
+        implementation("androidx.annotation:annotation:1.11.0")
         implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     }
 }
