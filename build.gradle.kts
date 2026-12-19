@@ -12,7 +12,15 @@ buildscript {
     repositories {
         google()
         mavenCentral()
-        maven { url = uri("https://jitpack.io") }
+        maven {
+            url = uri("https://jitpack.io")
+            // JitPack only for the two GitHub-built deps; nothing else
+            // may resolve from there.
+            content {
+                includeGroup("com.github.recloudstream.gradle")
+                includeGroup("com.github.Blatzar")
+            }
+        }
     }
 
     dependencies {
@@ -26,7 +34,15 @@ allprojects {
     repositories {
         google()
         mavenCentral()
-        maven { url = uri("https://jitpack.io") }
+        maven {
+            url = uri("https://jitpack.io")
+            // JitPack only for the two GitHub-built deps; nothing else
+            // may resolve from there.
+            content {
+                includeGroup("com.github.recloudstream.gradle")
+                includeGroup("com.github.Blatzar")
+            }
+        }
     }
 }
 

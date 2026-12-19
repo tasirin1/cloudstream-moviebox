@@ -9,5 +9,6 @@ __pycache__/
 *.pyc
 
 # Built plugins belong on the builds branch, not in main.
-/*.cs3
-/*.jar
+**/*.cs3
+**/*.jar
+.kotlin/

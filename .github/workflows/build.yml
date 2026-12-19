@@ -18,23 +18,24 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
       - name: Checkout source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: "src"
           persist-credentials: false
 
       - name: Setup JDK 17
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           java-version: 17
           distribution: temurin
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
         with:
           gradle-version: "8.13"
 
@@ -47,16 +48,20 @@ jobs:
           ls -la build/plugins.json
 
       - name: Checkout builds branch
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: "builds"
           path: "builds"
+          persist-credentials: false
 
       - name: Stage published artifacts
         run: |
-          cp -f "$GITHUB_WORKSPACE/builds/plugins.json" /tmp/old-plugins.json 2>/dev/null || echo '[]' > /tmp/old-plugins.json
-          find "$GITHUB_WORKSPACE/builds" -maxdepth 1 -type f \( -name '*.cs3' -o -name '*.jar' \) -delete
-          rm -rf "$GITHUB_WORKSPACE/builds/.gradle" "$GITHUB_WORKSPACE/builds/.kotlin" "$GITHUB_WORKSPACE/builds/.github"
+          # Old plugins.json must exist: without it the version-bump
+          # gate below would silently never run.
+          cp -f "$GITHUB_WORKSPACE/builds/plugins.json" /tmp/old-plugins.json
+          # Whitelist: builds carries only generated artifacts, so any
+          # stray file committed there is cleaned on the next publish.
+          find "$GITHUB_WORKSPACE/builds" -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
           find "$GITHUB_WORKSPACE/src" -mindepth 3 -maxdepth 3 -type f -name '*.cs3' \
             -exec cp -p {} "$GITHUB_WORKSPACE/builds/" \;
           cp -f "$GITHUB_WORKSPACE/src/build/plugins.json" "$GITHUB_WORKSPACE/builds/plugins.json"
@@ -74,7 +79,15 @@ jobs:
               sys.exit("plugins.json is empty or not a JSON array")
           bad = []
           listed = set()
+          names = [e.get("name") for e in entries]
+          # Both plugins must be present exactly once: a module silently
+          # dropping out of the build must not publish as success.
+          if sorted(names) != ["MovieBox", "MovieBoxHD"]:
+              bad.append(f"plugin set {sorted(names)} != [MovieBox, MovieBoxHD]")
           for e in entries:
+              url = e.get("url", "")
+              if not url.startswith("https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/"):
+                  bad.append(f"{e.get('name')}: url outside builds branch: {url}")
               name = e.get("url", "").rsplit("/", 1)[-1]
               listed.add(name)
               if not os.path.isfile(name):
@@ -90,11 +103,22 @@ jobs:
               if h != e.get("fileHash"):
                   bad.append(f"{name}: fileHash mismatch")
               prev = old.get(e.get("name"))
-              if prev and prev.get("version") == e.get("version") and prev.get("fileHash") != h:
-                  bad.append(f"{name}: changed but version still {e.get('version')}; bump version in build.gradle.kts")
+              if prev and isinstance(prev.get("version"), int) and isinstance(e.get("version"), int):
+                  if e["version"] < prev["version"]:
+                      bad.append(f"{name}: version went down {prev['version']} -> {e['version']}")
+                  if prev["version"] == e["version"] and prev.get("fileHash") != h:
+                      bad.append(f"{name}: changed but version still {e.get('version')}; bump version in build.gradle.kts")
           for f in os.listdir("."):
               if f.endswith((".cs3", ".jar")) and f not in listed:
                   bad.append(f"{f}: orphan artifact not in plugins.json")
+          # repo.json is what users paste into CloudStream: it must parse
+          # and point at this branch's plugins.json.
+          try:
+              repo = json.load(open("repo.json"))
+              if repo.get("pluginLists") != ["https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/plugins.json"]:
+                  bad.append(f"repo.json pluginLists wrong: {repo.get('pluginLists')}")
+          except Exception as ex:
+              bad.append(f"repo.json unreadable: {ex}")
           if bad:
               print("\n".join(bad))
               sys.exit("plugins.json does not match the built artifacts")
@@ -105,6 +129,8 @@ jobs:
       # branches build and verify but never touch the production builds.
       - name: Push builds
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd "$GITHUB_WORKSPACE/builds"
           git config --local user.email "actions@github.com"
@@ -115,4 +141,6 @@ jobs:
             exit 0
           fi
           git commit -m "Build $GITHUB_SHA"
-          git push origin builds
+          # Token only enters here, after build+verify; checkouts above
+          # run with persist-credentials: false.
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:builds

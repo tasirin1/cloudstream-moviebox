@@ -19,8 +19,8 @@ https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/main/repo.json
 ```
 
 Then install **MovieBoxHD** (recommended) or **MovieBox** from the
-Tasirin MovieBox repo. Both talk to the same backend; MovieBoxHD is the
-one that gets fixes first.
+Tasirin MovieBox repo. Both talk to the same backend and carry the same fixes (MovieBox is
+synced from MovieBoxHD); install either one.
 
 | Plugin | What it is |
 |---|---|
@@ -33,9 +33,11 @@ mirrors.
 
 ## Build
 
-Every push to `main` builds the `.cs3` files in GitHub Actions and
-publishes them to the `builds` branch together with `plugins.json` and
-`repo.json`. Pull requests build and verify without publishing.
+Pushes to `main` (except docs/check-script-only changes) build the
+`.cs3` files in GitHub Actions and publish them to the `builds` branch
+together with `plugins.json` and `repo.json`. Pull requests and manual
+runs on other branches build and verify without publishing. Actions are
+pinned by commit SHA; Dependabot proposes weekly updates.
 
 Local build (needs Android SDK, JDK 17, Gradle 8.13):
 
