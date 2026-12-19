@@ -428,7 +428,7 @@ def data_of(root, allow_subject=True):
             val = root.get(key)
             if isinstance(val, dict) and any(k in val and ktrim(java_str(val[k])) not in ("", "{}", "[]", "0", '[""]', "[{}]", '[{"subjectId":""}]') for k in _keys):
                 val = dict(val)
-                _subj = root.get("subject")
+                _subj = root.get("data") if val is root.get("subject") else root.get("subject")
                 if isinstance(_subj, dict) and _subj is not root.get(key):
                     for _k, _v in _subj.items():
                         if _k not in val or not ktrim(java_str(val[_k])) or java_str(val[_k]).replace(' ', '') in ("{}", "[]", "0", "null", "[{}]", '[{"subjectId":""}]', '{"url":""}') or (_k == 'cover' and not java_str(val[_k]).lower().startswith('http') and not (isinstance(val[_k], dict) and java_str(val[_k].get('url')).lower().startswith('http'))):
