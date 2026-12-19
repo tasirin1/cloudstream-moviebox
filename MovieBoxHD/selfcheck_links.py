@@ -189,7 +189,7 @@ def playable(url):
         "macdn.aoneroom.com/other/"))
 
 
-def range_ok(url, headers=None):
+def range_ok(url, headers=None, _depth=0):
     req = urllib.request.Request(url, headers={"Range": "bytes=0-1023", **(headers or {})})
     try:
         with guarded_open(req, timeout=30) as r:
@@ -213,17 +213,17 @@ def range_ok(url, headers=None):
                                     if ln.strip() and not ln.startswith("#")), "")
                     if not variant:
                         return False
-                    return range_ok(urllib.parse.urljoin(url, variant), headers)
-                durs = [float(x) for x in re.findall(rb"#EXTINF:([0-9.]+)", body)]
+                    return _depth < 2 and range_ok(urllib.parse.urljoin(url, variant), headers, _depth + 1)
+                durs = [float(x) for x in re.findall(rb"#EXTINF:([0-9]+(?:\.[0-9]+)?)", body)]
                 if sum(durs) > 60:
                     return True
                 more = r.read(65536)
-                durs += [float(x) for x in re.findall(rb"#EXTINF:([0-9.]+)", more)]
+                durs += [float(x) for x in re.findall(rb"#EXTINF:([0-9]+(?:\.[0-9]+)?)", more)]
                 return sum(durs) > 60 or (not durs and b"#EXT-X-ENDLIST" not in body + more)
             if "dash+xml" in ctype or url.split("?")[0].lower().endswith(".mpd"):
                 if b"<MPD" not in body:
                     return False
-                m = re.search(rb'mediaPresentationDuration="PT(?:(\d+)H)?(?:(\d+)M)?([0-9.]+)S"', body)
+                m = re.search(rb'mediaPresentationDuration="PT(?:(\d+)H)?(?:(\d+)M)?([0-9.]+)S"', body + r.read(65536))
                 if m:
                     secs = int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + float(m.group(3))
                     return secs > 60

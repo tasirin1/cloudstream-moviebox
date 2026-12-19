@@ -71,7 +71,7 @@ def opt_int(v, default=0):
         # Double.intValue() saturates instead of growing unbounded.
         return max(-2**31, min(int(v), 2**31 - 1))
     if isinstance(v, str):
-        if "_" in v:
+        if "_" in v or v != v.strip() or not v.lstrip("+-").isascii():
             return default
         try:
             n = int(v, 10)

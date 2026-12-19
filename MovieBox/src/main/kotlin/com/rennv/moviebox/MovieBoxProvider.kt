@@ -286,7 +286,7 @@ class MovieBoxProvider : MainAPI() {
                     // A 200 with a non-JSON body (WAF/challenge page) is a
                     // host failure, not data: try the next host.
                     val parsed = try {
-                        JSONObject(response.body.stringCapped().ifBlank { "{}" })
+                        JSONObject(response.body.stringCapped().ifBlank { if (bootstrap) "{}" else throw IllegalStateException("empty body") })
                     } catch (_: Exception) {
                         null
                     }
@@ -385,7 +385,7 @@ class MovieBoxProvider : MainAPI() {
 
     private suspend fun dataOf(pathWithQuery: String, method: String = "GET", body: String? = null): JSONObject? {
         val root = request(pathWithQuery, method, body)
-        return root.optJSONObject("data")
+        return root.optJSONObject("data") ?: root.optJSONObject("subject")
     }
 
     /** Optional/fallback paths: failure means "no data", never fatal. */
@@ -853,7 +853,8 @@ class MovieBoxProvider : MainAPI() {
                 }
             }
         }
-        val detailPath = detail?.optString("detailUrl").orEmpty().trimEnd('/').substringAfterLast("/").substringBefore("?")
+        val detailPath = detail?.optString("detailUrl").orEmpty()
+            .substringBefore("?").substringBefore("#").trimEnd('/').substringAfterLast("/")
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()?.take(30)?.forEach { stream ->
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
