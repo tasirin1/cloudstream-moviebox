@@ -38,6 +38,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.util.Locale
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -68,7 +69,6 @@ class MovieBoxHDProvider : MainAPI() {
         // The signing key is base64 of another base64 string. One decode gives
         // 40 printable chars, the real HMAC key is the second decode (30 bytes).
         private const val KEY_DEFAULT_B64 = "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
-        private const val KEY_ALT_B64 = "WHFuMm5uTzQxL0w5Mm8xaXVYaFNMSFRiWHZZNFo1Wlo2Mm04bVNMQQ=="
 
         private const val MODEL = "22101316G"
         private const val UA =
@@ -140,13 +140,13 @@ class MovieBoxHDProvider : MainAPI() {
     // ---------------------------------------------------------------- signing
 
     private fun md5Hex(input: ByteArray): String =
-        MessageDigest.getInstance("MD5").digest(input).joinToString("") { "%02x".format(it) }
+        MessageDigest.getInstance("MD5").digest(input).joinToString("") { "%02x".format(Locale.ROOT, it) }
 
     private fun base64Bytes(value: String): ByteArray =
         Base64.decode(value, Base64.DEFAULT)
 
     private fun xClientToken(ts: Long): String =
-        "$ts," + md5Hex(ts.toString().reversed().toByteArray())
+        "$ts," + md5Hex(ts.toString().reversed().toByteArray(Charsets.UTF_8))
 
     private fun canonicalUrl(url: String): String {
         val uri = Uri.parse(url)
@@ -167,11 +167,11 @@ class MovieBoxHDProvider : MainAPI() {
         body: String?,
         ts: Long,
     ): String {
-        val bytes = body?.toByteArray()
+        val bytes = body?.toByteArray(Charsets.UTF_8)
         val bodyHash = if (bytes != null) md5Hex(bytes.copyOfRange(0, minOf(bytes.size, 102400))) else ""
         val bodyLength = bytes?.size?.toString() ?: ""
         return listOf(
-            method.uppercase(), accept, contentType, bodyLength,
+            method.uppercase(Locale.ROOT), accept, contentType, bodyLength,
             ts.toString(), bodyHash, canonicalUrl(url),
         ).joinToString("\n")
     }
@@ -183,12 +183,11 @@ class MovieBoxHDProvider : MainAPI() {
         url: String,
         body: String?,
         ts: Long,
-        useAltKey: Boolean = false,
     ): String {
         val canonical = canonicalString(method, accept, contentType, url, body, ts)
         val mac = Mac.getInstance("HmacMD5")
-        mac.init(SecretKeySpec(base64Bytes(String(base64Bytes(if (useAltKey) KEY_ALT_B64 else KEY_DEFAULT_B64))), "HmacMD5"))
-        val sig = Base64.encodeToString(mac.doFinal(canonical.toByteArray()), Base64.NO_WRAP)
+        mac.init(SecretKeySpec(base64Bytes(String(base64Bytes(KEY_DEFAULT_B64), Charsets.UTF_8)), "HmacMD5"))
+        val sig = Base64.encodeToString(mac.doFinal(canonical.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
         return "$ts|2|$sig"
     }
 
@@ -357,9 +356,9 @@ class MovieBoxHDProvider : MainAPI() {
     private fun JSONObject.allowedContent(strictWestern: Boolean = false): Boolean {
         val title = optString("title").ifBlank { optString("name") }.trim()
         if (title.isBlank()) return false
-        val country = optString("countryName").trim().lowercase()
-        val genre = optString("genre").lowercase()
-        val hay = "$title $country $genre".lowercase()
+        val country = optString("countryName").trim().lowercase(Locale.ROOT)
+        val genre = optString("genre").lowercase(Locale.ROOT)
+        val hay = "$title $country $genre".lowercase(Locale.ROOT)
         val indiaJunk = listOf("india","pakistan","bangladesh","nepal","sri lanka","bollywood","hindi","tamil","telugu","malayalam","kannada","punjabi","bhojpuri","marathi","gujarati")
         // Whole words only: "indiana jones" must not match "india".
         if (indiaJunk.any { Regex("\\b" + Regex.escape(it) + "\\b").containsMatchIn(hay) }) return false
@@ -593,7 +592,7 @@ class MovieBoxHDProvider : MainAPI() {
 
     private fun isPlayableUrl(url: String): Boolean {
         if (!url.startsWith("http")) return false
-        val u = url.lowercase()
+        val u = url.lowercase(Locale.ROOT)
         // ponytail: drop known placeholder/ad clips; extend if log shows other markers
         return !u.contains("deprecation") && !u.contains("placeholder") && !u.contains("anti_piracy") && !u.contains("antipiracy") && !u.contains("/ad/") &&
             !u.contains("macdn.aoneroom.com/other/") // ponytail: site 23s bumper; extend when CDN path changes
