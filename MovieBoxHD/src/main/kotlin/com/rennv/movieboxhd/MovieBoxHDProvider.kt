@@ -403,7 +403,9 @@ class MovieBoxHDProvider : MainAPI() {
 
     private suspend fun dataOf(pathWithQuery: String, method: String = "GET", body: String? = null): JSONObject? {
         val root = request(pathWithQuery, method, body)
-        return root.optJSONObject("data")?.takeIf { it.length() > 0 } ?: root.optJSONObject("subject") ?: root.optJSONObject("data")
+        val usableKeys = listOf("subjectList", "subjects", "items", "results", "title", "name", "streams", "resourceDetectors", "dubs", "detailUrl", "movieItems", "extCaptions", "data")
+        return root.optJSONObject("data")?.takeIf { d -> usableKeys.any { d.has(it) } }
+            ?: root.optJSONObject("subject") ?: root.optJSONObject("data")
     }
 
     /** Optional/fallback paths: failure means "no data", never fatal. */
@@ -488,7 +490,7 @@ class MovieBoxHDProvider : MainAPI() {
                 while (keys.hasNext()) {
                     val key = keys.next()
                     if (!prev.has(key) || prev.isNull(key) ||
-                        ((prev.optString(key).isBlank() || prev.optString(key) in listOf("{}", "[]") ||
+                        ((prev.optString(key).isBlank() || prev.optString(key) in listOf("{}", "[]", "0", "0000") ||
                             prev.optJSONObject(key)?.let { obj ->
                                 obj.optString("url").isBlank() &&
                                     o.optJSONObject(key)?.optString("url")?.isNotBlank() == true
@@ -566,14 +568,13 @@ class MovieBoxHDProvider : MainAPI() {
         if (!jsonDepthOk(text)) return emptyList()
         val seenRec = mutableSetOf<String>()
         JSONObject(text).optJSONObject("data")?.optJSONArray("movieItems")?.objects()?.asSequence()?.mapNotNull { item ->
-            val rid = cleanId(item.optString("id"))?.takeIf { it != id && it !in seenRec } ?: return@mapNotNull null
+            val rid = cleanId(item.optString("id"))?.takeIf { it != id && seenRec.add(it) } ?: return@mapNotNull null
             val rname = item.optString("name").trim().take(20000).takeIf { it.isNotBlank() } ?: return@mapNotNull null
             // Recommendations obey the same content filter as home/search.
             val probe = JSONObject().put("title", rname)
                 .put("countryName", item.optString("countryName"))
                 .put("genre", item.optString("genre"))
             if (!probe.allowedContent()) return@mapNotNull null
-            seenRec += rid
             val st = item.optString("subjectType")
             val type = if (item.optInt("subjectType", 1) in listOf(2, 7) ||
                 st.contains("serie", ignoreCase = true) || st.contains("tv", ignoreCase = true))
@@ -581,10 +582,10 @@ class MovieBoxHDProvider : MainAPI() {
             val poster = item.optString("cover").takeIf { validHttpUrl(it) }
             val ryear = yearRegex.find(item.optString("tag").take(500))?.value?.toIntOrNull()
                 ?.takeIf { it in 1900..2100 }
-            if (type == TvType.TvSeries) newTvSeriesSearchResponse(rname, "$rid|0|0", type) {
+            if (type == TvType.TvSeries) newTvSeriesSearchResponse(rname.take(500), "$rid|0|0", type) {
                 this.posterUrl = poster
                 this.year = ryear
-            } else newMovieSearchResponse(rname, "$rid|0|0", type) {
+            } else newMovieSearchResponse(rname.take(500), "$rid|0|0", type) {
                 this.posterUrl = poster
                 this.year = ryear
             }
@@ -646,7 +647,8 @@ class MovieBoxHDProvider : MainAPI() {
         val id = if (raw.contains("://") || raw.contains("/"))
             Regex("""\d{10,}""").find(raw)?.value ?: raw else raw
         val root = request("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
-        val data = root.optJSONObject("data")?.takeIf { it.length() > 0 } ?: root.optJSONObject("subject") ?: root.optJSONObject("data") ?: JSONObject()
+        val data = root.optJSONObject("data")?.takeIf { it.has("title") || it.has("name") }
+            ?: root.optJSONObject("subject") ?: root.optJSONObject("data") ?: JSONObject()
         val titleRaw = data.optString("title").trim().ifBlank { data.optString("name").trim() }.take(1000)
         // Strip a trailing " [tag]" only; "[REC]" is a real title.
         val trimmedTitle = titleRaw.trim()
@@ -1059,13 +1061,13 @@ class MovieBoxHDProvider : MainAPI() {
                 }
             }
             val rest = authority.substring(close + 1)
-            if (rest.isNotEmpty() && (!rest.startsWith(":") || rest.drop(1).any { !it.isDigit() } ||
+            if (rest.isNotEmpty() && (!rest.startsWith(":") || rest.drop(1).any { it !in '0'..'9' } ||
                 rest.drop(1).toIntOrNull() !in 1..65535)) return false
             return true
         }
         var host = authority.substringBefore(":")
         if (host.endsWith(".")) host = host.dropLast(1)
-        if (":" in authority && (authority.substringAfter(":").any { !it.isDigit() } ||
+        if (":" in authority && (authority.substringAfter(":").any { it !in '0'..'9' } ||
             authority.substringAfter(":").toIntOrNull() !in 1..65535)) return false
         if (host.isBlank() || host.length > 253 || !host.contains(".")) return false
         val hostLow = host.lowercase(Locale.ROOT)
@@ -1217,8 +1219,11 @@ class MovieBoxHDProvider : MainAPI() {
                     detail = if (cur == null) alt else {
                         if (!usableDetailPath(cur) && usableDetailPath(alt))
                             cur.put("detailUrl", alt.optString("detailUrl"))
-                        if (!usableDetectors(cur) && usableDetectors(alt))
-                            cur.put("resourceDetectors", alt.optJSONArray("resourceDetectors"))
+                        val mergedDet = org.json.JSONArray()
+                        listOf(cur, alt).forEach { src ->
+                            src.optJSONArray("resourceDetectors")?.objects()?.forEach { mergedDet.put(it) }
+                        }
+                        if (mergedDet.length() > 0) cur.put("resourceDetectors", mergedDet)
                         if (alt.optJSONArray("dubs")?.objects()?.isNotEmpty() == true) {
                             val bySid = linkedMapOf<String, JSONObject>()
                             listOf(cur, alt).forEach { src ->

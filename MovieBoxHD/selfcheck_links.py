@@ -592,7 +592,7 @@ def range_ok(url, headers=None, _depth=0):
 
 def web_play(sid, se, ep):
     root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}")
-    detail = next((root[k] for k in ("data","subject") if isinstance(root.get(k), dict)), None) if isinstance(root, dict) else None
+    detail = next((root[k] for k in ("data","subject") if isinstance(root.get(k), dict) and root[k]), None) if isinstance(root, dict) else None
     detail = detail if isinstance(detail, dict) else {}
     def _dp(o):
         v = (o or {}).get("detailUrl")
@@ -602,7 +602,7 @@ def web_play(sid, se, ep):
     if not _dp(detail):
         try:
             _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={urllib.parse.quote(str(sid))}&detail=1")
-            _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict)), None) if isinstance(_alt_root, dict) else None
+            _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict) and _alt_root[k]), None) if isinstance(_alt_root, dict) else None
             if isinstance(_alt, dict) and _dp(_alt):
                 detail = {**detail, "detailUrl": _alt["detailUrl"]}
         except SystemExit:
@@ -642,7 +642,7 @@ if __name__ == "__main__":
     if not token[0]:
         print("WARN: no guest token from bootstrap; provider continues tokenless")
     _root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}")
-    detail = next((_root[k] for k in ("data","subject") if isinstance(_root.get(k), dict)), None) if isinstance(_root, dict) else None
+    detail = next((_root[k] for k in ("data","subject") if isinstance(_root.get(k), dict) and _root[k]), None) if isinstance(_root, dict) else None
     detail = detail if isinstance(detail, dict) else {}
     def _usable_det(o):
         _usable_scanned = [0]
@@ -663,7 +663,7 @@ if __name__ == "__main__":
             _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}&detail=1")
         except SystemExit:
             _alt_root = {}
-        _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict)), None) if isinstance(_alt_root, dict) else None
+        _alt = next((_alt_root[k] for k in ("data","subject") if isinstance(_alt_root.get(k), dict) and _alt_root[k]), None) if isinstance(_alt_root, dict) else None
         if isinstance(_alt, dict):
             if not detail.get("detailUrl") and _alt.get("detailUrl"):
                 detail["detailUrl"] = _alt["detailUrl"]
@@ -707,7 +707,7 @@ if __name__ == "__main__":
         # Provider only gets healthier if Referer stops being rejected.
         print("WARN: Referer no longer rejected; provider header policy can be revisited")
     _play_root = request(f"/wefeed-mobile-bff/subject-api/play-info?subjectId={SID}&se=0&ep=0")
-    play = next((_play_root[k] for k in ("data","subject") if isinstance(_play_root.get(k), dict)), None) if isinstance(_play_root, dict) else None
+    play = next((_play_root[k] for k in ("data","subject") if isinstance(_play_root.get(k), dict) and _play_root[k]), None) if isinstance(_play_root, dict) else None
     play = play if isinstance(play, dict) else {}
     streams = dicts(play.get("streams"))
     nested = dicts((play.get("data") or {}).get("streams")) if isinstance(play.get("data"), dict) else []

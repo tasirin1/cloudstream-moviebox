@@ -147,7 +147,8 @@ def opt_int(v, default=0):
         if t == "-Infinity":
             return -2**31
         try:
-            f = float.fromhex(t.rstrip("fFdD")) if t.lower().lstrip("+-").startswith("0x") else float(t.rstrip("fFdD"))
+            _u = t[:-1] if t[-1:] in "fFdD" else t
+            f = float.fromhex(_u) if _u.lower().lstrip("+-").startswith("0x") else float(_u)
         except ValueError:
             return default
         if f != f:
@@ -412,7 +413,7 @@ def subjects_of(node):
         else:
             for key, val in o.items():
                 if key not in by_id[k] or by_id[k][key] is None or \
-                        (java_str(by_id[k][key]) in ('', '{}', '[]') or (isinstance(by_id[k][key], dict) and all(not ktrim(java_str(v)) for v in by_id[k][key].values()))) and java_str(val) not in ('', '{}', '[]'):
+                        (java_str(by_id[k][key]) in ('', '{}', '[]', '0', '0000') or (isinstance(by_id[k][key], dict) and not ktrim(java_str(by_id[k][key].get('url'))) and isinstance(val, dict) and ktrim(java_str(val.get('url')))) or (isinstance(by_id[k][key], list) and all(not ktrim(java_str(v)) for v in by_id[k][key]))) and java_str(val) not in ('', '{}', '[]'):
                     by_id[k][key] = val
     return order
 
