@@ -52,7 +52,7 @@ def new_identity():
 
 
 def absorb(x_user):
-    if not x_user:
+    if not x_user or not json_depth_ok(x_user):
         return
     try:
         t = json.loads(x_user).get("token")
@@ -240,6 +240,13 @@ def playable(url):
            (inside.endswith(":") and not inside.endswith("::")):
             return False
         low6 = inside.lower()
+        if low6.startswith("64:ff9b:"):
+            _parts = [g for g in low6.split(":") if g]
+            if len(_parts) >= 2 and "." not in low6:
+                _hi = int(_parts[-2], 16); _o1, _o2 = _hi >> 8, _hi & 255
+                if _o1 in (0, 10, 127) or (_o1 == 172 and 16 <= _o2 <= 31) or \
+                   (_o1 == 192 and _o2 == 168) or (_o1 == 169 and _o2 == 254):
+                    return False
         if low6 in ("::1", "0:0:0:0:0:0:0:1", "::") or low6.startswith(("fe8", "fe9", "fea", "feb", "fc", "fd")):
             return False
         if "." in low6:
@@ -277,7 +284,11 @@ def playable(url):
         if any(not lb or lb.startswith("-") or lb.endswith("-") or
                any(not (c.isalnum() or c == "-") for c in lb) for lb in labels):
             return False
+        if any(lb.lower().startswith("0x") for lb in labels):
+            return False
         if all(lb.isdigit() for lb in labels):
+            if any(len(lb) > 1 and lb.startswith("0") for lb in labels):
+                return False
             if len(labels) != 4:
                 return False
             octets = [int(lb) for lb in labels]

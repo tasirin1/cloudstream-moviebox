@@ -51,7 +51,7 @@ def canonical_url(url):
 
 def absorb(x_user):
     global bearer
-    if not x_user:
+    if not x_user or not json_depth_ok(x_user):
         return
     try:
         token = json.loads(x_user).get("token")
@@ -244,10 +244,18 @@ def subjects_of(node):
     out = []
     if not isinstance(node, dict):
         return out
+    def _add(v):
+        for x in dicts(v):
+            if len(out) >= 5000:
+                return
+            out.append(x)
     for key in ("subjectList", "subjects", "items"):
-        out += dicts(node.get(key))
-    for r in dicts(node.get("results")):
-        out += dicts(r.get("subjects"))
+        _add(node.get(key))
+    if len(out) < 5000:
+        for r in dicts(node.get("results")):
+            _add(r.get("subjects"))
+            if len(out) >= 5000:
+                break
     seen, dedup = set(), []
     for x in out[:5000]:
         k = str(x.get("subjectId") or "")

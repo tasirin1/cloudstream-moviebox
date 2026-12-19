@@ -479,9 +479,11 @@ class MovieBoxHDProvider : MainAPI() {
     private val westernCountries = setOf(
         "united states", "usa", "united kingdom", "uk", "canada", "australia", "new zealand",
         "france", "germany", "spain", "italy", "ireland", "sweden", "norway", "denmark", "netherlands", "belgium", "austria", "switzerland", "poland", "portugal", "finland", "greece", "czech", "romania", "hungary", "iceland", "russia", "ukraine",
-        "england", "scotland", "wales", "great britain", "america"
+        "england", "scotland", "wales", "great britain", "britain", "america", "us", "czechia", "holland"
     )
 
+    private val westernRegexes = westernCountries.map { Regex("\\b" + Regex.escape(it) + "\\b") }
+    private val yearRegex = Regex("\\b(19|20)\\d{2}\\b")
     private val indiaRegex = Regex(
         "\\b(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri lanka|sri lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)\\b"
     )
@@ -496,15 +498,16 @@ class MovieBoxHDProvider : MainAPI() {
         if (indiaRegex.containsMatchIn(hay)) return false
         if (strictWestern && country.isBlank()) return false
         if (country.isBlank()) return true // keep unknowns, only block india signals above
-        if (strictWestern) return westernCountries.any {
-            country == it || Regex("\\b" + Regex.escape(it) + "\\b").containsMatchIn(country)
-        }
+        if (strictWestern) return westernRegexes.any { it.containsMatchIn(country) }
         return true
     }
 
+    private fun cleanId(raw: String): String? =
+        raw.trim().takeIf { it.isNotBlank() && it.length <= 100 && it.none { c -> c == '|' || c.code <= 32 || c.code == 127 } }
+
     private fun JSONObject.toSearchResponse(onlyType: TvType? = null, filterContent: Boolean = true, strictWestern: Boolean = false): SearchResponse? {
-        val id = optString("subjectId").takeIf { it.isNotBlank() } ?: return null
-        val title = optString("title").ifBlank { optString("name") }.trim().takeIf { it.isNotBlank() } ?: return null
+        val id = cleanId(optString("subjectId")) ?: return null
+        val title = optString("title").ifBlank { optString("name") }.trim().take(500).takeIf { it.isNotBlank() } ?: return null
         if (filterContent && !allowedContent(strictWestern)) return null
         val type = if (optInt("subjectType", 1) in listOf(2, 7)) TvType.TvSeries else TvType.Movie
         if (onlyType != null && type != onlyType) return null
@@ -529,9 +532,9 @@ class MovieBoxHDProvider : MainAPI() {
         val text = resp.body.stringCapped()
         if (!jsonDepthOk(text)) return emptyList()
         val seenRec = mutableSetOf<String>()
-        JSONObject(text).optJSONObject("data")?.optJSONArray("movieItems")?.objects()?.mapNotNull { item ->
-            val rid = item.optString("id").takeIf { it.isNotBlank() && it != id && it !in seenRec } ?: return@mapNotNull null
-            val rname = item.optString("name").trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        JSONObject(text).optJSONObject("data")?.optJSONArray("movieItems")?.objects()?.asSequence()?.mapNotNull { item ->
+            val rid = cleanId(item.optString("id"))?.takeIf { it != id && it !in seenRec } ?: return@mapNotNull null
+            val rname = item.optString("name").trim().take(500).takeIf { it.isNotBlank() } ?: return@mapNotNull null
             // Recommendations obey the same content filter as home/search.
             val probe = JSONObject().put("title", rname)
                 .put("countryName", item.optString("countryName"))
@@ -543,7 +546,7 @@ class MovieBoxHDProvider : MainAPI() {
                 st.contains("serie", ignoreCase = true) || st.contains("tv", ignoreCase = true))
                 TvType.TvSeries else TvType.Movie
             val poster = item.optString("cover").takeIf { validHttpUrl(it) }
-            val ryear = Regex("\\b(19|20)\\d{2}\\b").find(item.optString("tag"))?.value?.toIntOrNull()
+            val ryear = yearRegex.find(item.optString("tag").take(500))?.value?.toIntOrNull()
                 ?.takeIf { it in 1900..2100 }
             if (type == TvType.TvSeries) newTvSeriesSearchResponse(rname, "$rid|0|0", type) {
                 this.posterUrl = poster
@@ -552,7 +555,7 @@ class MovieBoxHDProvider : MainAPI() {
                 this.posterUrl = poster
                 this.year = ryear
             }
-        }?.take(50) ?: emptyList()
+        }?.take(50)?.toList() ?: emptyList()
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -606,18 +609,19 @@ class MovieBoxHDProvider : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse {
-        val raw = url.substringBefore("|")
-        val id = Regex("""\d{10,}""").find(raw)?.value ?: raw
+        val raw = url.substringBefore("|").trim()
+        val id = if (raw.contains("://") || raw.contains("/"))
+            Regex("""\d{10,}""").find(raw)?.value ?: raw else raw
         val root = request("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
         val data = root.optJSONObject("data") ?: root.optJSONObject("subject") ?: JSONObject()
-        val titleRaw = data.optString("title").ifBlank { data.optString("name") }
+        val titleRaw = data.optString("title").ifBlank { data.optString("name") }.take(1000)
         // Strip a trailing " [tag]" only; "[REC]" is a real title.
         val trimmedTitle = titleRaw.trim()
         val title = (if (trimmedTitle.endsWith("]") && trimmedTitle.contains(" ["))
             trimmedTitle.substringBeforeLast(" [") else trimmedTitle).trim()
             .ifBlank { trimmedTitle }
         if (title.isBlank()) throw Exception("MovieBoxHD: judul tidak ditemukan (id=$id)")
-        val plot = data.optString("description")
+        val plot = data.optString("description").take(20000)
         val releaseDate = data.optString("releaseDate")
         val year = releaseDate.take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
         val tags = data.optString("genre").take(1000).split(",").map { it.trim().take(50) }.filter { it.isNotEmpty() }.take(20)
@@ -628,8 +632,8 @@ class MovieBoxHDProvider : MainAPI() {
         val actors = data.optJSONArray("staffList")?.objects()
             ?.filter { it.optInt("staffType") == 1 }
             ?.mapNotNull { staff ->
-                staff.optString("name").takeIf { it.isNotBlank() }?.let { n ->
-                    ActorData(Actor(n, staff.optString("avatarUrl").takeIf { validHttpUrl(it) }), roleString = staff.optString("character"))
+                staff.optString("name").trim().take(200).takeIf { it.isNotBlank() }?.let { n ->
+                    ActorData(Actor(n, staff.optString("avatarUrl").takeIf { validHttpUrl(it) }), roleString = staff.optString("character").take(200))
                 }
             }?.distinctBy { it.actor.name }?.take(100) ?: emptyList()
         val recommendations = fetchRecommendations(id)
@@ -650,23 +654,27 @@ class MovieBoxHDProvider : MainAPI() {
         // Series: seasons come from season-info, one call per dub (language variant).
         // Cap dub variants too: total episodes are bounded below, but
         // each dub is also a season-info request.
-        if (data.optJSONArray("dubs")?.objects()?.none { it.optString("subjectId").isNotBlank() } != false) {
+        if (data.optJSONArray("dubs")?.objects()?.none {
+                val d = cleanId(it.optString("subjectId")); d != null && d != id
+            } != false) {
             dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")
                 ?.optJSONArray("dubs")?.let {
-                    if (it.objects().any { d -> d.optString("subjectId").isNotBlank() }) data.put("dubs", it)
+                    if (it.objects().any { d ->
+                        val ds = cleanId(d.optString("subjectId")); ds != null && ds != id
+                    }) data.put("dubs", it)
                 }
         }
         val subjectIds = mutableListOf(id)
         val dubNames = mutableMapOf<String, String>()
         data.optJSONArray("dubs")?.objects()?.forEach { dub ->
-            val dsid = dub.optString("subjectId").takeIf { it.isNotBlank() } ?: return@forEach
+            val dsid = cleanId(dub.optString("subjectId")) ?: return@forEach
             if (dsid !in subjectIds && subjectIds.size < 8) subjectIds += dsid
             if (dsid !in subjectIds) return@forEach
             if (dub.optBoolean("original")) {
                 dubNames[dsid] =
-                    dub.optString("lanName").takeIf { it.isNotBlank() } ?: "Original"
+                    dub.optString("lanName").trim().take(100).takeIf { it.isNotBlank() } ?: "Original"
             } else {
-                dub.optString("lanName").takeIf { it.isNotBlank() }?.let { dubNames[dsid] = it }
+                dub.optString("lanName").trim().take(100).takeIf { it.isNotBlank() }?.let { dubNames[dsid] = it }
             }
         }
 
@@ -693,7 +701,7 @@ class MovieBoxHDProvider : MainAPI() {
                     rawEp >= 100 && rawEp % 100 != 0 -> rawEp / 100 to rawEp % 100
                     else -> 1 to rawEp
                 }
-                val t = item.optString("title").takeIf { it.isNotBlank() } ?: return@forEach
+                val t = item.optString("title").trim().take(500).takeIf { it.isNotBlank() } ?: return@forEach
                 if (se in 1..100 && ep in 1..10000 && epTitles.size < 10000 &&
                     "$se|$ep" !in epTitles) epTitles["$se|$ep"] = t
             }
@@ -834,6 +842,24 @@ class MovieBoxHDProvider : MainAPI() {
             if (inside.contains(":::") || inside.startsWith(":") && !inside.startsWith("::") ||
                 inside.endsWith(":") && !inside.endsWith("::")) return false
             val low6 = inside.lowercase(Locale.ROOT)
+            if (low6.startsWith("64:ff9b:") || low6.startsWith("64:ff9b:1:")) {
+                val tail = low6.substringAfterLast(":")
+                val prev = low6.removeSuffix(":$tail").substringAfterLast(":")
+                val hi = prev.toIntOrNull(16); val lo = tail.toIntOrNull(16)
+                if (hi != null && lo != null) {
+                    val o1 = hi shr 8; val o2 = hi and 255
+                    if (o1 in listOf(0, 10, 127) || (o1 == 172 && o2 in 16..31) ||
+                        (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254)) return false
+                }
+                if (tail.contains(".")) {
+                    val o = tail.split(".").map { it.toIntOrNull() }
+                    if (o.size == 4 && o.all { it != null }) {
+                        val oo = o.filterNotNull()
+                        if (oo[0] in listOf(0, 10, 127) || (oo[0] == 172 && oo[1] in 16..31) ||
+                            (oo[0] == 192 && oo[1] == 168) || (oo[0] == 169 && oo[1] == 254)) return false
+                    }
+                }
+            }
             if (low6 == "::1" || low6 == "0:0:0:0:0:0:0:1" || low6 == "::" ||
                 low6.startsWith("fe8") || low6.startsWith("fe9") ||
                 low6.startsWith("fea") || low6.startsWith("feb") ||
@@ -874,7 +900,9 @@ class MovieBoxHDProvider : MainAPI() {
         val labels = host.split(".")
         if (labels.any { it.isBlank() || it.startsWith("-") || it.endsWith("-") ||
                 it.any { c -> !c.isLetterOrDigit() && c != '-' } }) return false
+        if (labels.any { it.lowercase(Locale.ROOT).startsWith("0x") }) return false
         if (labels.all { it.all { c -> c.isDigit() } }) {
+            if (labels.any { it.length > 1 && it.startsWith("0") }) return false
             if (labels.size != 4) return false
             val octets = labels.map { it.toIntOrNull() ?: return false }
             if (octets.any { it !in 0..255 }) return false
@@ -931,7 +959,7 @@ class MovieBoxHDProvider : MainAPI() {
                     val quality = stream.optString("resolutions")
                         .split(",").mapNotNull { it.trim().toIntOrNull() }.maxOrNull() ?: 0
                     val cookie = stream.optString("signCookie").takeIf { it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } } ?: ""
-                    val fresh = streamCount < 30 && (if (cookie.isNotBlank()) seenSignedLinks.add(link)
+                    val fresh = streamCount < 30 && (if (cookie.isNotBlank()) seenSignedLinks.add("$link|$cookie")
                         else seenLinks.add(link))
                     if (fresh) {
                         sentFresh = true
@@ -941,7 +969,10 @@ class MovieBoxHDProvider : MainAPI() {
                     }
                 }
                 val streamId = stream.optString("id")
-                if (sentFresh && streamId.isNotBlank() && captionBudget > 0 && captionSeenAll.add(streamId)) {
+                val captionWorthy = sentFresh || (link != null && (link in seenLinks ||
+                    seenSignedLinks.any { it.startsWith("$link|") }))
+                if (captionWorthy && streamId.isNotBlank() && captionBudget > 0 &&
+                    captionSeenAll.add("$sid|$streamId")) {
                     captionBudget--
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
@@ -959,13 +990,15 @@ class MovieBoxHDProvider : MainAPI() {
         // 1. Movies (and some series) expose ready-made files here.
         var detail = dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
         fun usableDetectors(o: JSONObject?) = o?.optJSONArray("resourceDetectors")?.objects()?.any { d ->
-            isPlayableUrl(d.optString("downloadUrl")) ||
+            (episode == 0 && isPlayableUrl(d.optString("downloadUrl"))) ||
                 d.optJSONArray("resolutionList")?.objects()?.any {
                     isPlayableUrl(it.optString("resourceLink")) || isPlayableUrl(it.optString("url"))
                 } == true
         } == true
         fun usableDubs(o: JSONObject?) =
-            o?.optJSONArray("dubs")?.objects()?.any { it.optString("subjectId").isNotBlank() } == true
+            o?.optJSONArray("dubs")?.objects()?.any {
+                val d = cleanId(it.optString("subjectId")); d != null && d != id
+            } == true
         if (detail == null || detail.optString("detailUrl").isBlank() ||
             !usableDetectors(detail) || !usableDubs(detail)) {
             // Merge, don't replace: keep whichever fields the first
@@ -988,14 +1021,14 @@ class MovieBoxHDProvider : MainAPI() {
         // Dub labels first: webPlay/detector links below use them too.
         val resourceSids = linkedSetOf(id)
         detail?.optJSONArray("dubs")?.objects()?.forEach { dub ->
-            val sid = dub.optString("subjectId")
-            if (sid.isNotBlank() && sid !in resourceSids && resourceSids.size < 8)
+            val sid = cleanId(dub.optString("subjectId")) ?: return@forEach
+            if (sid !in resourceSids && resourceSids.size < 8)
                 resourceSids += sid
             if (sid in resourceSids) {
                 if (dub.optBoolean("original")) {
-                    dubLabels[sid] = dub.optString("lanName").takeIf { it.isNotBlank() } ?: "Original"
+                    dubLabels[sid] = dub.optString("lanName").trim().take(100).takeIf { it.isNotBlank() } ?: "Original"
                 } else {
-                    dub.optString("lanName").takeIf { it.isNotBlank() }?.let { dubLabels[sid] = it }
+                    dub.optString("lanName").trim().take(100).takeIf { it.isNotBlank() }?.let { dubLabels[sid] = it }
                 }
             }
         }
@@ -1097,9 +1130,9 @@ class MovieBoxHDProvider : MainAPI() {
     ) {
         val url = caption.optString("url").takeIf { isPlayableUrl(it) } ?: return
         if (seenSubs.size >= 500 || !seenSubs.add(url)) return
-        val lang = caption.optString("language")
-            .ifBlank { caption.optString("lanName") }
-            .ifBlank { caption.optString("lan") }
+        val lang = caption.optString("language").trim().take(100)
+            .ifBlank { caption.optString("lanName").trim().take(100) }
+            .ifBlank { caption.optString("lan").trim().take(100) }
             .ifBlank { "Unknown" }
         subtitleCallback(newSubtitleFile(lang, url))
     }
