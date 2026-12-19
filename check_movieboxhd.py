@@ -317,7 +317,7 @@ def main():
     # maxEp may be 0; require at least one usable season.
     seasons = dicts(data_of(request(
         f"/wefeed-mobile-bff/subject-api/season-info?subjectId={qsid}")).get("seasons"))
-    usable_seasons = [x for x in seasons[:100]
+    usable_seasons = [x for x in seasons
                       if 1 <= opt_int(x.get("se"), 1) <= 100 and opt_int(x.get("maxEp")) > 0]
     check(usable_seasons, f"season-info has no usable season ({len(seasons)} rows)")
     check(any(opt_int(x.get("se"), 1) == 1 for x in usable_seasons),
@@ -335,7 +335,7 @@ def main():
             _raw = resp.read(8_388_609)
             root = json.loads(_raw) if len(_raw) <= 8_388_608 else {}
         _data = root.get("data") if isinstance(root, dict) else None
-        items = dicts(_data.get("movieItems"))[:50] if isinstance(_data, dict) else []
+        items = dicts(_data.get("movieItems")) if isinstance(_data, dict) else []
     except Exception as e:
         raise SystemExit(f"FAIL: recommend endpoint: {type(e).__name__}: {e}")
     import re as _re

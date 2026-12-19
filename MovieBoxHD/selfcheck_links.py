@@ -192,7 +192,12 @@ def playable(url):
     # case-sensitive there, marker check is on the lowercased URL).
     if not isinstance(url, str):
         return False
+    if len(url) > 8192 or any(ord(c) <= 32 or ord(c) == 127 for c in url):
+        return False
     if not (url.startswith("http://") or url.startswith("https://")):
+        return False
+    host = url.split("://", 1)[1].split("/")[0].split("?")[0].split("#")[0]
+    if not host or "." not in host:
         return False
     u = url.lower()
     return not any(m in u for m in (
@@ -377,8 +382,8 @@ if __name__ == "__main__":
     # loudly when H5 breaks, or the regression ships unnoticed.
     try:
         web_root = web_play(SERIES_SID, 1, 1)
-        web_streams = [st for st in dicts((web_root.get("data") or {}).get("streams"))[:30]
-                       if playable(st.get("url"))]
+        web_streams = [st for st in dicts((web_root.get("data") or {}).get("streams"))
+                       if playable(st.get("url"))][:30]
     except SystemExit:
         raise
     except Exception as e:

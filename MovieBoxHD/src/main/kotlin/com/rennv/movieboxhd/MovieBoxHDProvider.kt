@@ -479,7 +479,7 @@ class MovieBoxHDProvider : MainAPI() {
         if (filterContent && !allowedContent(strictWestern)) return null
         val type = if (optInt("subjectType", 1) in listOf(2, 7)) TvType.TvSeries else TvType.Movie
         if (onlyType != null && type != onlyType) return null
-        val cover = optJSONObject("cover")?.optString("url")?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        val cover = optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) }
         val year = optString("releaseDate").take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
         return if (type == TvType.TvSeries) newTvSeriesSearchResponse(title, "$id|0|0", type) {
             posterUrl = cover
@@ -510,7 +510,7 @@ class MovieBoxHDProvider : MainAPI() {
             val type = if (item.optInt("subjectType", 1) in listOf(2, 7) ||
                 st.contains("serie", ignoreCase = true) || st.contains("tv", ignoreCase = true))
                 TvType.TvSeries else TvType.Movie
-            val poster = item.optString("cover").takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            val poster = item.optString("cover").takeIf { validHttpUrl(it) }
             val ryear = Regex("\\b(19|20)\\d{2}\\b").find(item.optString("tag"))?.value?.toIntOrNull()
                 ?.takeIf { it in 1900..2100 }
             if (type == TvType.TvSeries) newTvSeriesSearchResponse(rname, "$rid|0|0", type) {
@@ -587,7 +587,7 @@ class MovieBoxHDProvider : MainAPI() {
         val releaseDate = data.optString("releaseDate")
         val year = releaseDate.take(4).toIntOrNull()?.takeIf { it in 1900..2100 }
         val tags = data.optString("genre").split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) }
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7)
         val score = data.optString("imdbRatingValue").toDoubleOrNull()
             ?.takeIf { it in 0.0..10.0 }?.let { Score.from10(it.toString()) }
@@ -595,7 +595,7 @@ class MovieBoxHDProvider : MainAPI() {
             ?.filter { it.optInt("staffType") == 1 }
             ?.mapNotNull { staff ->
                 staff.optString("name").takeIf { it.isNotBlank() }?.let { n ->
-                    ActorData(Actor(n, staff.optString("avatarUrl").takeIf { it.startsWith("http://") || it.startsWith("https://") }), roleString = staff.optString("character"))
+                    ActorData(Actor(n, staff.optString("avatarUrl").takeIf { validHttpUrl(it) }), roleString = staff.optString("character"))
                 }
             }?.distinctBy { it.actor.name }?.take(100) ?: emptyList()
         val recommendations = fetchRecommendations(id)
@@ -774,11 +774,15 @@ class MovieBoxHDProvider : MainAPI() {
             ?.takeIf { it in 1..100000 }?.toInt()
     }
 
-    private fun isPlayableUrl(url: String): Boolean {
+    private fun validHttpUrl(url: String): Boolean {
         if (url.length > 8192 || url.any { it.code <= 32 || it.code == 127 }) return false
-        val host = url.substringAfter("://", "").substringBefore("/").substringBefore("?").substringBefore("#")
-        if (host.isBlank() || !host.contains(".")) return false
         if (!url.startsWith("http://") && !url.startsWith("https://")) return false
+        val host = url.substringAfter("://", "").substringBefore("/").substringBefore("?").substringBefore("#")
+        return host.isNotBlank() && host.contains(".")
+    }
+
+    private fun isPlayableUrl(url: String): Boolean {
+        if (!validHttpUrl(url)) return false
         val u = url.lowercase(Locale.ROOT)
         // ponytail: drop known placeholder/ad clips; extend if log shows other markers
         return !u.contains("deprecation") && !u.contains("placeholder") && !u.contains("anti_piracy") && !u.contains("antipiracy") && !u.contains("/ad/") &&
@@ -813,7 +817,10 @@ class MovieBoxHDProvider : MainAPI() {
                 ?.takeIf { list -> list.any { isPlayableUrl(it.optString("url")) } }
                 ?: play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()
             val captionSeen = mutableSetOf<String>()
-            streams.take(30).forEach { stream ->
+            var streamCount = 0
+            streams.forEach { stream ->
+                if (streamCount >= 30) return@forEach
+                if (isPlayableUrl(stream.optString("url"))) streamCount++
                 val link = stream.optString("url").takeIf { isPlayableUrl(it) }
                 if (link != null) {
                     val quality = stream.optString("resolutions")
@@ -832,9 +839,9 @@ class MovieBoxHDProvider : MainAPI() {
                     // takeIf isNotEmpty: an empty array is "no captions
                     // here", not a reason to skip the fallback endpoints.
                     (dataOfOrNull("/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=${Uri.encode(sid)}&streamId=${Uri.encode(streamId)}")
-                        ?.optJSONArray("extCaptions")?.objects()?.takeIf { list -> list.any { val u = it.optString("url"); u.startsWith("http://") || u.startsWith("https://") } }
+                        ?.optJSONArray("extCaptions")?.objects()?.takeIf { list -> list.any { isPlayableUrl(it.optString("url")) } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}")
-                            ?.optJSONArray("extCaptions")?.objects()?.takeIf { list -> list.any { val u = it.optString("url"); u.startsWith("http://") || u.startsWith("https://") } }
+                            ?.optJSONArray("extCaptions")?.objects()?.takeIf { list -> list.any { isPlayableUrl(it.optString("url")) } }
                         ?: dataOfOrNull("/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${Uri.encode(sid)}&resourceId=${Uri.encode(streamId)}&episode=$ep")
                             ?.optJSONArray("extCaptions")?.objects()
                         ?: emptyList()).forEach { captionCallback(it, subtitleCallback, seenSubs) }
@@ -942,12 +949,15 @@ class MovieBoxHDProvider : MainAPI() {
                     val itemSe = it.optInt("se", 0)
                     (e == 0 || e in wanted) && (itemSe == 0 || itemSe == season)
                 }
-            chosen.take(100).forEach { item ->
+            var resourceCount = 0
+            chosen.forEach { item ->
+                if (resourceCount >= 100) return@forEach
                 // Captions count even when this item's link is a
                 // placeholder; a playable link may come from elsewhere.
                 item.optJSONArray("extCaptions")?.objects()?.forEach { captionCallback(it, subtitleCallback, seenSubs) }
                 val link = item.optString("resourceLink").takeIf { isPlayableUrl(it) }
                     ?: item.optString("url").takeIf { isPlayableUrl(it) } ?: return@forEach
+                resourceCount++
                 if (seenLinks.add(link)) {
                     callback(newVideoLink(link, item.optInt("resolution", 0), dub = dubTag(sid)))
                     found = true
