@@ -279,9 +279,9 @@ class MovieBoxHDProvider : MainAPI() {
 
                 val response = try {
                     if (method == "POST") {
-                        app.post(url, headers = headers, requestBody = (body ?: "").toRequestBody(contentType.toMediaType()))
+                        app.post(url, headers = headers, allowRedirects = false, requestBody = (body ?: "").toRequestBody(contentType.toMediaType()))
                     } else {
-                        app.get(url, headers = headers)
+                        app.get(url, headers = headers, allowRedirects = false)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -389,7 +389,7 @@ class MovieBoxHDProvider : MainAPI() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                bootstrapFailedGen = bootstrapRoundGen
+                bootstrapFailedGen = identityGen
                 bootstrapFailedAt = System.currentTimeMillis()
                 throw e
             }
@@ -421,7 +421,7 @@ class MovieBoxHDProvider : MainAPI() {
         val q = "subjectId=${Uri.encode(sid)}&se=$se&ep=$ep&detailPath=${Uri.encode(detailPath)}" +
             "&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
         val response = try {
-            app.get("$WEB_HOST/wefeed-h5api-bff/subject/play?$q", headers = mapOf(
+            app.get("$WEB_HOST/wefeed-h5api-bff/subject/play?$q", allowRedirects = false, headers = mapOf(
                 "User-Agent" to "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36",
                 "Origin" to WEB_HOST,
                 "Referer" to "$WEB_HOST/movies/${Uri.encode(detailPath)}?id=${Uri.encode(sid)}&type=/movie/detail&detailSe=&detailEp=&lang=en",
@@ -534,6 +534,7 @@ class MovieBoxHDProvider : MainAPI() {
         val resp = app.get(
             "https://h5-api.aoneroom.com/wefeed-h5api-bff/subject/recommend?subjectId=${Uri.encode(id)}",
             headers = mapOf("User-Agent" to "Mozilla/5.0"),
+            allowRedirects = false,
         )
         if (resp.code != 200) { resp.body?.close(); return emptyList() }
         val text = resp.body.stringCapped()
@@ -901,7 +902,7 @@ class MovieBoxHDProvider : MainAPI() {
                     val o1 = hi shr 8; val o2 = hi and 255
                     if (o1 in listOf(0, 10, 127) || (o1 == 172 && o2 in 16..31) ||
                         (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254) ||
-                        (o1 == 100 && o2 in 64..127) || (o1 == 198 && o2 in 18..19) || (o1 == 192 && o2 == 0) || o1 >= 224) return false
+                        (o1 == 100 && o2 in 64..127) || (o1 == 198 && o2 in 18..19) || (o1 == 192 && o2 == 0) || (o1 == 192 && o2 == 2) || (o1 == 198 && o2 == 51) || (o1 == 203 && o2 == 113) || o1 >= 224) return false
                 }
                 if (tail.contains(".")) {
                     val o = tail.split(".").map { it.toIntOrNull() }
@@ -909,7 +910,7 @@ class MovieBoxHDProvider : MainAPI() {
                         val oo = o.filterNotNull()
                         if (oo[0] in listOf(0, 10, 127) || (oo[0] == 172 && oo[1] in 16..31) ||
                             (oo[0] == 192 && oo[1] == 168) || (oo[0] == 169 && oo[1] == 254) ||
-                            (oo[0] == 100 && oo[1] in 64..127) || (oo[0] == 198 && oo[1] in 18..19) || (oo[0] == 192 && oo[1] == 0) || oo[0] >= 224) return false
+                            (oo[0] == 100 && oo[1] in 64..127) || (oo[0] == 198 && oo[1] in 18..19) || (oo[0] == 192 && oo[1] == 0) || (oo[0] == 192 && oo[1] == 2) || (oo[0] == 198 && oo[1] == 51) || (oo[0] == 203 && oo[1] == 113) || oo[0] >= 224) return false
                     }
                 }
             }
@@ -921,12 +922,15 @@ class MovieBoxHDProvider : MainAPI() {
                 val headGroups = low6.split(":").filter { it.isNotEmpty() && !it.contains(".") }
                     .mapNotNull { it.toIntOrNull(16) }
                 if (headGroups.firstOrNull() in 0xfec0..0xfeff) return false
+                if (headGroups.size >= 2 && headGroups[0] == 0x2001 && headGroups[1] == 0xdb8) return false
+                if (headGroups.firstOrNull() == 0x100) return false
+                if (headGroups.size >= 2 && headGroups[0] == 0x2001 && headGroups[1] in listOf(0, 2)) return false
                 if (headGroups.firstOrNull() == 0x2002 && headGroups.size >= 2) {
                     val o1 = headGroups[1] shr 8; val o2 = headGroups[1] and 255
                     if (o1 in listOf(0, 10, 127) || (o1 == 172 && o2 in 16..31) ||
                         (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254) ||
                         (o1 == 100 && o2 in 64..127) || (o1 == 198 && o2 in 18..19) ||
-                        (o1 == 192 && o2 == 0) || o1 >= 224) return false
+                        (o1 == 192 && o2 == 0) || (o1 == 192 && o2 == 2) || (o1 == 198 && o2 == 51) || (o1 == 203 && o2 == 113) || o1 >= 224) return false
                 }
                 val hexGroups = low6.split(":").filter { it.isNotEmpty() && !it.contains(".") }
                 if (hexGroups.size > 6 || hexGroups.any { it.length > 4 }) return false
@@ -938,7 +942,7 @@ class MovieBoxHDProvider : MainAPI() {
                 val o = oct.filterNotNull()
                 if (o[0] in listOf(0, 10, 127) || (o[0] == 172 && o[1] in 16..31) ||
                     (o[0] == 192 && o[1] == 168) || (o[0] == 169 && o[1] == 254) ||
-                    (o[0] == 100 && o[1] in 64..127) || (o[0] == 198 && o[1] in 18..19) || (o[0] == 192 && o[1] == 0) || o[0] >= 224) return false
+                    (o[0] == 100 && o[1] in 64..127) || (o[0] == 198 && o[1] in 18..19) || (o[0] == 192 && o[1] == 0) || (o[0] == 192 && o[1] == 2) || (o[0] == 198 && o[1] == 51) || (o[0] == 203 && o[1] == 113) || o[0] >= 224) return false
             } else {
                 val groups = low6.split(":").filter { it.isNotEmpty() }
                 if (groups.size > 8 || groups.any { it.length > 4 }) return false
@@ -965,7 +969,7 @@ class MovieBoxHDProvider : MainAPI() {
                         if (o1 in listOf(0, 10, 127) || (o1 == 172 && o2 in 16..31) ||
                             (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254) ||
                             (o1 == 100 && o2 in 64..127) || (o1 == 198 && o2 in 18..19) ||
-                            (o1 == 192 && o2 == 0) || o1 >= 224) return false
+                            (o1 == 192 && o2 == 0) || (o1 == 192 && o2 == 2) || (o1 == 198 && o2 == 51) || (o1 == 203 && o2 == 113) || o1 >= 224) return false
                     }
                     if (expanded.all { it == 0 }) return false
                     if (expanded.take(7).all { it == 0 } && expanded[7] == 1) return false
@@ -976,7 +980,7 @@ class MovieBoxHDProvider : MainAPI() {
                         val o1 = expanded[6] shr 8; val o2 = expanded[6] and 255
                         if (o1 in listOf(0, 10, 127) || (o1 == 172 && o2 in 16..31) ||
                             (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254) ||
-                            (o1 == 100 && o2 in 64..127) || (o1 == 198 && o2 in 18..19) || (o1 == 192 && o2 == 0) || o1 >= 224) return false
+                            (o1 == 100 && o2 in 64..127) || (o1 == 198 && o2 in 18..19) || (o1 == 192 && o2 == 0) || (o1 == 192 && o2 == 2) || (o1 == 198 && o2 == 51) || (o1 == 203 && o2 == 113) || o1 >= 224) return false
                     }
                 }
                 val mapped = (low6.startsWith("::ffff:") || low6.startsWith("0:0:0:0:0:ffff:") ||
@@ -988,7 +992,7 @@ class MovieBoxHDProvider : MainAPI() {
                         val o1 = hi shr 8; val o2 = hi and 255
                         if (o1 in listOf(0, 10, 127) || (o1 == 172 && o2 in 16..31) ||
                             (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254) ||
-                            (o1 == 100 && o2 in 64..127) || (o1 == 198 && o2 in 18..19) || (o1 == 192 && o2 == 0) || o1 >= 224) return false
+                            (o1 == 100 && o2 in 64..127) || (o1 == 198 && o2 in 18..19) || (o1 == 192 && o2 == 0) || (o1 == 192 && o2 == 2) || (o1 == 198 && o2 == 51) || (o1 == 203 && o2 == 113) || o1 >= 224) return false
                     }
                 }
             }
@@ -1005,6 +1009,7 @@ class MovieBoxHDProvider : MainAPI() {
         val hostLow = host.lowercase(Locale.ROOT)
         if (hostLow == "localhost" || hostLow.endsWith(".localhost") ||
             hostLow == "localhost.localdomain" || hostLow.endsWith(".localhost.localdomain") ||
+            hostLow == "home.arpa" ||
             listOf(".local", ".home.arpa", ".internal", ".onion", ".invalid", ".test", ".example")
                 .any { hostLow.endsWith(it) }) return false
         val labels = host.split(".")
@@ -1021,7 +1026,7 @@ class MovieBoxHDProvider : MainAPI() {
                 (octets[0] == 172 && octets[1] in 16..31) ||
                 (octets[0] == 192 && octets[1] == 168) ||
                 (octets[0] == 169 && octets[1] == 254) ||
-                (octets[0] == 100 && octets[1] in 64..127) || (octets[0] == 198 && octets[1] in 18..19) || (octets[0] == 192 && octets[1] == 0) || octets[0] >= 224) return false
+                (octets[0] == 100 && octets[1] in 64..127) || (octets[0] == 198 && octets[1] in 18..19) || (octets[0] == 192 && octets[1] == 0) || (octets[0] == 192 && octets[1] == 2) || (octets[0] == 198 && octets[1] == 51) || (octets[0] == 203 && octets[1] == 113) || octets[0] >= 224) return false
         }
         return true
     }
@@ -1064,7 +1069,7 @@ class MovieBoxHDProvider : MainAPI() {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
             val streams = ((play.optJSONArray("streams")?.objects() ?: emptyList()) +
                 (play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()))
-                .distinctBy { it.optString("id") + "|" + it.optString("url") }
+                .distinctBy { it.optString("id") + "|" + it.optString("url") + "|" + it.optString("signCookie") + "|" + it.optString("resolutions") }
             var streamCount = 0
             streams.forEach { stream ->
                 if (streamCount >= 30 && captionBudget <= 0) return@forEach

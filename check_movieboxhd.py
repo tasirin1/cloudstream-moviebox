@@ -72,11 +72,10 @@ def _java_float(v):
         return "Infinity" if v > 0 else "-Infinity"
     ax = abs(v)
     if ax != 0 and (ax >= 1e7 or ax < 1e-3):
-        m, e = f"{v:.15e}".split("e")
-        m = m.rstrip("0")
-        if m.endswith("."):
-            m += "0"
-        return f"{m}E{int(e)}"
+        m, e = repr(v).split("e")
+        if "." not in m:
+            m += ".0"
+        return "4.9E-324" if m == "5.0" and int(e) == -324 else f"{m}E{int(e)}"
     return repr(v)
 
 
@@ -154,11 +153,11 @@ def java_dumps(v):
     if isinstance(v, (int, float)):
         return java_str(v)
     if isinstance(v, str):
-        return json.dumps(v, ensure_ascii=False)
+        return json.dumps(v, ensure_ascii=False).replace("/", "\\/")
     if isinstance(v, list):
         return "[" + ",".join(java_dumps(x) for x in v) + "]"
     if isinstance(v, dict):
-        return "{" + ",".join(json.dumps(str(k), ensure_ascii=False) + ":" + java_dumps(x) for k, x in v.items()) + "}"
+        return "{" + ",".join(json.dumps(str(k), ensure_ascii=False).replace("/", "\\/") + ":" + java_dumps(x) for k, x in v.items()) + "}"
     return "null"
 
 
@@ -194,13 +193,18 @@ def java_str(v):
         return java_dumps(v)
     return v if isinstance(v, str) else ""
 
+_KTRIM = " \t\n\r\x0b\x0c\x1c\x1d\x1e\x1f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+def ktrim(s):
+    return s.strip(_KTRIM)
+
+
 def clean_id(v):
     if v is None:
         return None
     if isinstance(v, (list, dict)):
         s = java_dumps(v)
     else:
-        s = java_str(v).strip(' \t\n\r\x0b\x0c\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000')
+        s = ktrim(java_str(v))
     if not s or len16(s) > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
         return None
     return s

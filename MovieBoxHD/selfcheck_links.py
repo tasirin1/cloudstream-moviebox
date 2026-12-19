@@ -74,11 +74,10 @@ def _java_float(v):
         return "Infinity" if v > 0 else "-Infinity"
     ax = abs(v)
     if ax != 0 and (ax >= 1e7 or ax < 1e-3):
-        m, e = f"{v:.15e}".split("e")
-        m = m.rstrip("0")
-        if m.endswith("."):
-            m += "0"
-        return f"{m}E{int(e)}"
+        m, e = repr(v).split("e")
+        if "." not in m:
+            m += ".0"
+        return "4.9E-324" if m == "5.0" and int(e) == -324 else f"{m}E{int(e)}"
     return repr(v)
 
 
@@ -120,11 +119,11 @@ def java_dumps(v):
     if isinstance(v, (int, float)):
         return java_str(v)
     if isinstance(v, str):
-        return json.dumps(v, ensure_ascii=False)
+        return json.dumps(v, ensure_ascii=False).replace("/", "\\/")
     if isinstance(v, list):
         return "[" + ",".join(java_dumps(x) for x in v) + "]"
     if isinstance(v, dict):
-        return "{" + ",".join(json.dumps(str(k), ensure_ascii=False) + ":" + java_dumps(x) for k, x in v.items()) + "}"
+        return "{" + ",".join(json.dumps(str(k), ensure_ascii=False).replace("/", "\\/") + ":" + java_dumps(x) for k, x in v.items()) + "}"
     return "null"
 
 
@@ -161,6 +160,11 @@ def java_str(v):
     return v if isinstance(v, str) else ""
 
 
+_KTRIM = " \t\n\r\x0b\x0c\x1c\x1d\x1e\x1f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+def ktrim(s):
+    return s.strip(_KTRIM)
+
+
 def clean_id(v):
     if v is None:
         return None
@@ -176,7 +180,7 @@ def clean_id(v):
         except OverflowError:
             s = "Infinity" if v > 0 else "-Infinity"
     else:
-        s = java_str(v).strip(' \t\n\r\x0b\x0c\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000')
+        s = ktrim(java_str(v))
     if not s or len16(s) > 100 or any(c in "|/" or ord(c) <= 32 or ord(c) == 127 for c in s):
         return None
     return s
@@ -341,13 +345,19 @@ def playable(url):
                 _hi = int(_parts[-2], 16); _o1, _o2 = _hi >> 8, _hi & 255
                 if _o1 in (0, 10, 127) or (_o1 == 172 and 16 <= _o2 <= 31) or \
                    (_o1 == 192 and _o2 == 168) or (_o1 == 169 and _o2 == 254) or \
-                   (_o1 == 100 and 64 <= _o2 <= 127) or (_o1 == 198 and _o2 in (18, 19)) or (_o1 == 192 and _o2 == 0) or _o1 >= 224:
+                   (_o1 == 100 and 64 <= _o2 <= 127) or (_o1 == 198 and _o2 in (18, 19)) or (_o1 == 192 and _o2 == 0) or (_o1 == 192 and _o2 == 2) or (_o1 == 198 and _o2 == 51) or (_o1 == 203 and _o2 == 113) or _o1 >= 224:
                     return False
         if low6 in ("::1", "0:0:0:0:0:0:0:1", "::") or low6.startswith(("fe8", "fe9", "fea", "feb", "fc", "fd", "ff")):
             return False
         if "." in low6:
             _head = [int(g, 16) for g in low6.split(":") if g and "." not in g]
             if _head and 0xfec0 <= _head[0] <= 0xfeff:
+                return False
+            if len(_head) >= 2 and _head[0] == 0x2001 and _head[1] == 0xdb8:
+                return False
+            if _head and _head[0] == 0x100:
+                return False
+            if len(_head) >= 2 and _head[0] == 0x2001 and _head[1] in (0, 2):
                 return False
             if len(_head) >= 2 and _head[0] == 0x2002:
                 _o1, _o2 = _head[1] >> 8, _head[1] & 255
@@ -370,7 +380,7 @@ def playable(url):
             o = [int(x) for x in parts]
             if o[0] in (0, 10, 127) or (o[0] == 172 and 16 <= o[1] <= 31) or \
                (o[0] == 192 and o[1] == 168) or (o[0] == 169 and o[1] == 254) or \
-               (o[0] == 100 and 64 <= o[1] <= 127) or (o[0] == 198 and o[1] in (18, 19)) or (o[0] == 192 and o[1] == 0) or o[0] >= 224:
+               (o[0] == 100 and 64 <= o[1] <= 127) or (o[0] == 198 and o[1] in (18, 19)) or (o[0] == 192 and o[1] == 0) or (o[0] == 192 and o[1] == 2) or (o[0] == 198 and o[1] == 51) or (o[0] == 203 and o[1] == 113) or o[0] >= 224:
                 return False
         else:
             groups = [g for g in low6.split(":") if g]
@@ -413,7 +423,7 @@ def playable(url):
                     _o1, _o2 = _exp[6] >> 8, _exp[6] & 255
                     if _o1 in (0, 10, 127) or (_o1 == 172 and 16 <= _o2 <= 31) or \
                        (_o1 == 192 and _o2 == 168) or (_o1 == 169 and _o2 == 254) or \
-                       (_o1 == 100 and 64 <= _o2 <= 127) or (_o1 == 198 and _o2 in (18, 19)) or (_o1 == 192 and _o2 == 0) or _o1 >= 224:
+                       (_o1 == 100 and 64 <= _o2 <= 127) or (_o1 == 198 and _o2 in (18, 19)) or (_o1 == 192 and _o2 == 0) or (_o1 == 192 and _o2 == 2) or (_o1 == 198 and _o2 == 51) or (_o1 == 203 and _o2 == 113) or _o1 >= 224:
                         return False
             mapped = low6.startswith("::ffff:") or low6.startswith("0:0:0:0:0:ffff:") or \
                 (low6.startswith("::") and len(groups) == 2)
@@ -421,7 +431,7 @@ def playable(url):
                 hi = int(groups[-2], 16); o1, o2 = hi >> 8, hi & 255
                 if o1 in (0, 10, 127) or (o1 == 172 and 16 <= o2 <= 31) or \
                    (o1 == 192 and o2 == 168) or (o1 == 169 and o2 == 254) or \
-                   (o1 == 100 and 64 <= o2 <= 127) or (o1 == 198 and o2 in (18, 19)) or (o1 == 192 and o2 == 0) or o1 >= 224:
+                   (o1 == 100 and 64 <= o2 <= 127) or (o1 == 198 and o2 in (18, 19)) or (o1 == 192 and o2 == 0) or (o1 == 192 and o2 == 2) or (o1 == 198 and o2 == 51) or (o1 == 203 and o2 == 113) or o1 >= 224:
                     return False
         rest = authority[close + 1:]
         if rest and (not rest.startswith(":") or not rest[1:].isdecimal() or len(rest[1:].lstrip('0')) > 5 or not 1 <= int(rest[1:].lstrip('0') or '0') <= 65535):
@@ -431,7 +441,7 @@ def playable(url):
         if host.endswith("."):
             host = host[:-1]
         _hl = host.lower()
-        if _hl == "localhost" or _hl.endswith(".localhost") or _hl == "localhost.localdomain" or _hl.endswith(".localhost.localdomain") or _hl.endswith((".local", ".home.arpa", ".internal", ".onion", ".invalid", ".test", ".example")):
+        if _hl == "home.arpa" or _hl == "localhost" or _hl.endswith(".localhost") or _hl == "localhost.localdomain" or _hl.endswith(".localhost.localdomain") or _hl.endswith((".local", ".home.arpa", ".internal", ".onion", ".invalid", ".test", ".example")):
             return False
         if ":" in authority and (not authority.split(":", 1)[1].isdecimal() or len(authority.split(":", 1)[1].lstrip("0")) > 5 or not 1 <= int(authority.split(":", 1)[1].lstrip("0") or "0") <= 65535):
             return False
@@ -455,7 +465,7 @@ def playable(url):
                 return False
             if octets[0] in (0, 10, 127) or (octets[0] == 172 and 16 <= octets[1] <= 31) or \
                (octets[0] == 192 and octets[1] == 168) or (octets[0] == 169 and octets[1] == 254) or \
-               (octets[0] == 100 and 64 <= octets[1] <= 127) or (octets[0] == 198 and octets[1] in (18, 19)) or (octets[0] == 192 and octets[1] == 0) or octets[0] >= 224:
+               (octets[0] == 100 and 64 <= octets[1] <= 127) or (octets[0] == 198 and octets[1] in (18, 19)) or (octets[0] == 192 and octets[1] == 0) or (octets[0] == 192 and octets[1] == 2) or (octets[0] == 198 and octets[1] == 51) or (octets[0] == 203 and octets[1] == 113) or octets[0] >= 224:
                 return False
     u = url.lower()
     return not any(m in u for m in (
@@ -650,7 +660,7 @@ if __name__ == "__main__":
     streams = streams + nested
     _seen_st = set(); _uniq = []
     for st in streams:
-        _k = (str(st.get("id")), st.get("url"))
+        _k = java_str(st.get("id")) + "|" + java_str(st.get("url")) + "|" + java_str(st.get("signCookie")) + "|" + java_str(st.get("resolutions"))
         if _k in _seen_st:
             continue
         _seen_st.add(_k); _uniq.append(st)
@@ -658,7 +668,7 @@ if __name__ == "__main__":
     check(streams, "play-info returned no streams (schema changed?)")
     check(any(playable(st.get("url")) for st in streams),
           "play-info streams all bumper/placeholder (no playable stream)")
-    check(any(range_ok(st["url"]) for st in streams[:6] if playable(st.get("url"))),
+    check(any(range_ok(st["url"], {"Cookie": st["signCookie"]} if isinstance(st.get("signCookie"), str) and 0 < len(st["signCookie"]) <= 4096 and all(ord(c) == 9 or 32 <= ord(c) <= 126 for c in st["signCookie"]) else None) for st in streams[:6] if playable(st.get("url"))),
           "play-info streams none streamable")
     if not all(isinstance(st.get("url"), str) and st["url"] for st in streams):
         print("WARN: play-info has stream(s) without url; provider ignores them")
