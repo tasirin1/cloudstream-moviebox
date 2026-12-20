@@ -62,11 +62,11 @@ subprojects {
 
         defaultConfig {
             minSdk = 21
-            compileSdkVersion(35)
+            compileSdk = 35
             targetSdk = 35
         }
 
-        lintOptions {
+        lint {
             // minSdk 21 / STB API 23: an API 24+ call must fail CI,
             // not crash on the device. Denylist dex checks stay as belt.
             checkOnly.add("NewApi")
@@ -96,7 +96,6 @@ subprojects {
         val implementation by configurations
         val cloudstream by configurations
         cloudstream("com.lagradost:cloudstream3:pre-release")
-        implementation(kotlin("stdlib"))
         implementation("com.github.Blatzar:NiceHttp:8b37c52dde19c8ad3a57e51498c2856d3518be6c") // 0.4.16, pinned by commit
         // OkHttp types are used directly in the providers; declare the
         // version NiceHttp 0.4.16 itself brings instead of relying on
@@ -108,4 +107,5 @@ subprojects {
 
 tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)
+    dependsOn(subprojects.map { "${it.path}:clean" })
 }

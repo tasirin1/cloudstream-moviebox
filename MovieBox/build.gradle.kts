@@ -1,8 +1,8 @@
-version = 186
+version = 187
 
 cloudstream {
     language = "id"
-    description = "MovieBox (movie-box.co) - kategori sama seperti web, label dub, judul episode asli"
+    description = "MovieBox (movie-box.co) - kategori trending, genre, Marvel/DC/Disney/Pixar, label dub, judul episode asli"
 
     /**
      * 0: Down, 1: Ok, 2: Slow, 3: Beta only

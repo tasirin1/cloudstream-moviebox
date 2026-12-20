@@ -5,7 +5,7 @@ Mirrors the provider: random device identity, host fallback, one identity
 rotation on soft-ban (401/406/441), same playable-URL filter. Failures
 raise SystemExit with the actual host/status, never a bare assert.
 """
-import argparse, re
+import argparse
 import base64, codecs
 import hashlib
 import hmac
@@ -82,15 +82,15 @@ client_info = [None]
 
 
 def read_capped(r, n):
-    out = b""
-    while len(out) < n:
+    chunks = []; total = 0
+    while total < n:
         if DEADLINE and time.monotonic() > DEADLINE:
             raise SystemExit("FAIL: deadline exceeded while reading body")
-        chunk = r.read(min(65536, n - len(out)))
+        chunk = r.read(min(65536, n - total))
         if not chunk:
             break
-        out += chunk
-    return out
+        chunks.append(chunk); total += len(chunk)
+    return b''.join(chunks)
 
 
 def check(cond, msg):
@@ -349,7 +349,8 @@ def request(path, body=None, bootstrap=False):
                     if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
                         errors.append(f"{host} body too large/deep")
                         continue
-                    root = json_loads_strict(decode_body(_raw)) if ktrim(decode_body(_raw)) or not bootstrap else {}
+                    _txt = decode_body(_raw)
+                    root = json_loads_strict(_txt) if ktrim(_txt) or not bootstrap else {}
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -714,20 +715,6 @@ if __name__ == "__main__":
     _root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}")
     detail = data_of(_root) or None
     detail = detail if isinstance(detail, dict) else {}
-    def _usable_det(o):
-        _usable_scanned = [0]
-        for d in dicts((o or {}).get("resourceDetectors")):
-            if playable(d.get("downloadUrl")):
-                return True
-            for r in dicts(d.get("resolutionList")):
-                _usable_scanned[0] += 1
-                if _usable_scanned[0] > 20000:
-                    return False
-                if playable(r.get("resourceLink")) or playable(r.get("url")):
-                    return True
-        return False
-    def _usable_dubs(o):
-        return any(clean_id(d.get("subjectId")) not in (None, str(SID)) for d in dicts((o or {}).get("dubs")))
     if True:
         try:
             _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}&detail=1")
@@ -760,7 +747,7 @@ if __name__ == "__main__":
             real.append(d["downloadUrl"])
     real = list(dict.fromkeys(real))[:2500]
     check(real, "no real detector links")
-    check(any(range_ok(u) for u in real), "no real link streamable")
+    check(any(range_ok(u) for u in real[:30]), "no real link streamable")
     # Regression guard: mobile CDN 429s when a Referer header is attached.
     # Control request afterwards separates that from a general rate limit.
     try:
@@ -769,7 +756,7 @@ if __name__ == "__main__":
             _r.read(1024)
     except urllib.error.HTTPError as e:
         if e.code == 429:
-            check(any(range_ok(u) for u in real), "429 also without Referer: general rate limit, not Referer policy")
+            check(any(range_ok(u) for u in real[:30]), "429 also without Referer: general rate limit, not Referer policy")
         else:
             print(f"WARN: Referer probe status {e.code} (was 429); CDN policy may have changed")
     except Exception as e:

@@ -24,11 +24,11 @@ synced from MovieBoxHD); install either one.
 
 | Plugin | What it is |
 |---|---|
-| MovieBoxHD | Movies & series, home rows matching the web categories, dub (audio language) labels, real episode titles, recommendations |
+| MovieBoxHD | Movies & series, home rows: trending, genre and Marvel/DC/Disney/Pixar keyword rows, dub (audio language) labels, real episode titles, recommendations |
 | MovieBox | Same provider, kept as a second installable copy |
 
 Content note: titles signalling Indian/Pakistani/etc. origin are filtered
-out of the home rows and search, matching the web categories this repository
+out of the home rows and search, matching the categories this repository
 mirrors.
 
 ## Build

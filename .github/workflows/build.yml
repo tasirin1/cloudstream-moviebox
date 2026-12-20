@@ -103,7 +103,6 @@ jobs:
           if not isinstance(entries, list) or not entries:
               sys.exit("plugins.json is empty or not a JSON array")
           bad = []
-          listed = set()
           names = [e.get("name") for e in entries]
           # Both plugins must be present exactly once: a module silently
           # dropping out of the build must not publish as success.
@@ -111,7 +110,6 @@ jobs:
               bad.append(f"plugin set {sorted(names)} != [MovieBox, MovieBoxHD]")
           for e in entries:
               name = f"{e.get('name')}.cs3"
-              listed.add(name)
               want_url = f"https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/{name}"
               if e.get("url") != want_url:
                   bad.append(f"{e.get('name')}: url {e.get('url')} != {want_url}")
@@ -124,7 +122,7 @@ jobs:
               if e.get("apiVersion") != 1 or e.get("tvTypes") != ["Movie", "TvSeries"] \
                       or e.get("internalName") != e.get("name") or e.get("language") != "id":
                   bad.append(f"{name}: apiVersion/tvTypes/internalName/language mismatch")
-              want_desc = f"{e.get('name')} (movie-box.co) - kategori sama seperti web, label dub, judul episode asli"
+              want_desc = f"{e.get('name')} (movie-box.co) - kategori trending, genre, Marvel/DC/Disney/Pixar, label dub, judul episode asli"
               if e.get("description") != want_desc:
                   bad.append(f"{name}: description {e.get('description')!r} != {want_desc!r}")
               if e.get("authors") != ["Rennvol", "tasirin1"]:

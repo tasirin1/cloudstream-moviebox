@@ -59,6 +59,16 @@ class MovieBoxHDProvider : MainAPI() {
         private val BLOCKED_HOST_EXACT = "home.arpa fritz.box router.asus.com tplinkwifi.net speedport.ip 42foo.com smackaho.st ratchetlocal.com gateway.2wire.net fritz.repeater easy.box kabel.box fritz.nas o2.box extender.linksys.com setup.ampedwireless.com my.keenetic.net mabbox.bytel.fr vodafone.station hi.link connect.box alice.box repeater.asus.com ntt.setup belkin.range mijnmodem.kpn luyou.360.cn router.synology.com pocket.wifi vodafone.connect zyxel.box dishy.starlink.com my.meraki.com unleashed.ruckuswireless.com instant.arubanetworks.com pi.hole jiofiber.local.html jiofi.local.html homerouter.cpe".split(" ")
         private val BLOCKED_HOST_SUFFIX = "fritz.box router.asus.com tplinkwifi.net routerlogin.net routerlogin.com freebox.fr asusrouter.com miwifi.com tplinkmodem.net localtest.me lvh.me vcap.me traefik.me local.gd fuf.me localhost.direct localho.st point2this.com attlocal.net tplinkrepeater.net localtls.dev mwlogin.net tendawifi.com linksyssmartwifi.com melogin.cn myfiosgateway.com tplinklogin.net tplinkextender.net tplinkplc.net mynetworksettings.com orbilogin.com mywifiext.net mywifiext.com tplogin.cn falogin.cn hiwifi.com tplinkdeco.net orbilogin.net netgearlogin.com netgearlogin.net dlinkrouter.com itotolink.net netis.cc aterm.me cudy.net cudyre.net zyxelwifi.com att.local.net myfritz.net asuscomm.com quickconnect.to tplinkdns.com mynetgear.com dlinkddns.com duckdns.org no-ip.com no-ip.org ddns.net dyndns.org dynu.com dynv6.net hopto.org zapto.org sytes.net dynalias.com freemyip.com changeip.com afraid.org ngrok.io ngrok.app ngrok-free.app trycloudflare.com loca.lt serveo.net localhost.run myqnapcloud.com myasustor.com buffalonas.com .ts.net pagekite.me localtunnel.me synology.me ui.nabu.casa glddns.com cfargotunnel.com plex.direct sn.mynetname.net myds.me diskstation.me keenetic.link keenetic.pro drayddns.com noip.com myftp.org servehttp.com myvnc.com webhop.me serveminecraft.net bounceme.net redirectme.net viewdns.net pinggy.link localxpose.io lhr.life devtunnels.ms serveousercontent.com bore.pub tunnelto.dev sharedwithexpose.com loclx.io zrok.io tunnelmole.net portmap.io portmap.host localcan.dev trylocalcan.com loophole.site tnas.link tnas2.link netbird.cloud ddnsfree.com ddnsgeek.com freeddns.org kozow.com mywire.org webredirect.org no-ip.biz no-ip.info no-ip.net dyndns-home.com dyndns-at-home.com dyndns-office.com dyndns-remote.com dyndns-server.com wdmycloud.com mycloud.com nabu.casa servegame.com serveftp.com gotdns.com homeip.net homelinux.com homelinux.net homelinux.org dnsalias.com dnsalias.net dnsalias.org dyndns.biz dyndns.info dyndns.tv dyndns.ws mooo.com chickenkiller.com crabdance.com ignorelist.com twilightparadox.com homeftp.net homeftp.org homedns.org ath.cx mine.nu podzone.net podzone.org selfip.com selfip.net selfip.org servebbs.com servebbs.net servebbs.org servegame.org serveftp.org no-ip.ca myftp.biz dscloud.me dscloud.biz dscloud.mobi familyds.com familyds.net familyds.org dsmycloud.com dtdns.net dnsdynamic.org changeip.net changeip.org ipv64.net ddnss.de servebeer.com serveblog.net servemp3.com dyn-o-saur.com kicks-ass.net is-a-geek.com webhop.biz 3322.org oicp.net vicp.cc cpolar.io ezconnect.to spdns.de dynaccess.com dnsdojo.com strangled.net .us.to i234.me mycloudnas.com noip.me gotdns.org webhop.net readycloud.netgear.com homeunix.com homeunix.net homeunix.org hobby-site.com hobby-site.org is-a-chef.com is-a-geek.net is-a-geek.org is-a-guru.com is-a-knight.org is-a-linux-user.org is-a-musician.com is-a-nurse.com is-a-painter.com is-a-player.com is-a-rockstar.com is-a-student.com is-a-teacher.com is-a-techie.com natappfree.cc natapp.cc cpolar.cn cpolar.top telebit.io inlets.dev dyndns-at-work.com dyndns-blog.com dyndns-free.com dyndns-mail.com dyndns-pics.com dyndns-web.com dyndns-wiki.com endofinternet.com endofinternet.net endofinternet.org game-host.org getmyip.com cable-modem.org dynalias.net dynalias.org ngrok.dev socketxp.com publicvm.com rbndr.us rebind.network forwardhq.com ddnss.eu ddnss.org ddnss.at ddnss.nl ddnss.be ddnss.fr ddnss.pl ddnss.dk ddnss.lu ddnss.li myddnss.de ddnss24.de dyndns1.de home-webserver.de myhome-server.de dyn-ip24.de dynip24.eu dyn-ip24.eu dynu.net playit.gg playit.plus joinmc.link tunnl.gg pyjam.as xip.io dyndns.com dyndns.net jumpingcrab.com giize.com gleeze.com srv.us dsmynas.com dsmynas.net dsmynas.org dsweb.me dshost.me keenetic.name rt3.io yoics.net at-band-camp.net barrel-of-knowledge.info better-than.tv blogdns.com blogdns.net blogdns.org blogsite.org boldlygoingnowhere.org broke-it.net buyshouses.net does-it.net doesntexist.com doesntexist.org dontexist.com dontexist.net dontexist.org doomdns.org dvrdns.org dyndns-ip.com dyndns-work.com endoftheinternet.org est-a-la-maison.com est-le-patron.com est-mon-blogueur.com for-better.biz for-more.biz for-our.info for-some.biz ftpaccess.cc game-server.cc gets-it.net groks-the.info groks-this.info ham-radio-op.net here-for-more.info iamallama.com accesscam.org camdvr.org casacam.net linkpc.net myddns.me gotdns.ch packetriot.net is-a-bruinsfan.org is-a-bulls-fan.com is-a-caterer.com is-a-celticsfan.org is-a-designer.com is-a-doctor.com is-a-financialadvisor.com is-a-hunter.com is-a-landscaper.com is-a-lawyer.com is-a-nascarfan.com is-a-patsfan.org is-a-personaltrainer.com is-a-photographer.com is-a-republican.com is-a-socialist.com is-a-soxfan.org is-a-therapist.com merseine.nu shacknet.nu thruhere.net worse-than.tv app.github.dev gitpod.io replit.dev dns.army dns.navy v6.army v6.navy v6.rocks barrell-of-knowledge.info cechire.com dnsdojo.net dnsdojo.org for-the.biz forgot.her.name forgot.his.name from-me.org fuettertdasnetz.de in-the-band.net is-a-anarchist.com is-a-blogger.com is-a-bookkeeper.com is-a-candidate.org is-a-chef.net is-a-chef.org is-a-conservative.com is-a-cpa.com is-a-cubicle-slave.com is-a-democrat.com is-a-green.com is-a-hard-worker.com is-a-liberal.com is-a-libertarian.com is-a-llama.com is-an-accountant.com is-an-actor.com is-an-actress.com is-an-anarchist.com is-an-artist.com is-an-engineer.com is-an-entertainer.com is-by.us is-certified.com is-found.org is-gone.com is-into-anime.com is-into-cars.com is-into-cartoons.com is-into-games.com is-leet.com is-lost.org is-not-certified.com is-saved.org is-slick.com is-uberleet.com is-very-bad.org is-very-evil.org is-very-good.org is-very-nice.org is-very-sweet.org is-with-theband.com isa-geek.com isa-geek.net isa-geek.org isa-hockeynut.com issmarterthanyou.com isteingeek.de istmein.de kicks-ass.org knowsitall.info land-4-sale.us lebtimnetz.de leitungsen.de likes-pie.com likescandy.com merseine.com merseine.org misconfused.org mypets.ws myphotos.cc neat-url.com office-on-the.net on-the-web.tv readmyblog.org remotecam.nu saves-the-whales.com scrapper-site.net scrapping.cc selfip.biz selfip.info sells-for-less.com sells-for-u.com sells-it.net sellsyourhome.org serveftp.net shacknet.biz shacknet.us shaqnet.nu simple-url.com space-to-rent.com stuff-4-sale.org stuff-4-sale.us teaches-yoga.com traeumtgerade.de webhop.info webhop.org writesthisblog.com from-ak.com from-al.com from-ar.com from-ca.com from-ct.com from-dc.com from-de.com from-fl.com from-ga.com from-hi.com from-ia.com from-id.com from-il.com from-in.com from-ks.com from-ky.com from-ma.com from-md.com from-mi.com from-mn.com from-mo.com from-ms.com from-mt.com from-nc.com from-nd.com from-ne.com from-nh.com from-nj.com from-nm.com from-nv.com from-oh.com from-ok.com from-on.com from-pa.com from-pr.com from-ri.com from-sc.com from-sd.com from-tn.com from-tx.com from-ut.com from-va.com from-vt.com from-wa.com from-wi.com from-wv.com from-wy.com from-az.net from-co.net from-la.net from-ny.net dedyn.io spdyn.de gnway.cc vicp.net oicp.vip f3322.net natfrp.cloud localto.net ngrok-free.dev ui.direct ddns.me ddns.info ddns.name ddns.us ddnslive.com ddnsking.com ddnsguru.com ddns-dvr.com angelcamddns.com now-dns.com ydns.io nsupdate.info duiadns.net gl-inet.com diskstation.eu diskstation.org dnshome.de dnsdynamic.net dynamicdns.co.uk dynamicdns.biz dhs.org dhis.org tzo.com dyns.net dipdns.net amcrestddns.com myfoscam.org foscam.org dyn.ee dynserv.com dynserv.net dynserv.org dyndns.dk kyed.com lir.dk yaboo.dk dns2go.com idleplay.net darktech.org etowns.com user32.com tftpd.net ddns.nu goip.de dy.fi dynvpn.de selfhost.eu fixip.org ipfix.it able.or.kr ddo.jp dnsever.com dyndns.it dyndnss.net dynsip.org 3322.net 8866.net xicp.net oray.com 123nat.com all123.net iok.la cjb.net cable.nu optus.nu evangelion.nu dynamic-site.net dnsd.be dnsexit.com desec.io ddns.me.uk ddns.mobi ddns.ms ddnssec.de dhcp.biz dns-dynamic.net dnsdyn.net dnset.com dnsfor.me dnshome.icu dnsname.org dnsomatic.com dnsup.net doomdns.com dynip.dev phone-home.org tuns.sh repl.co replit.app 001www.com 0rg.us 0x.no 100mountain.com 10dv.com 10x.es 120v.ac 1337.cx 16-b.it 1cooldns.com 1dumb.com 24-7.ro 25u.com 2fine.de 2mydns.net 2p.fm 2waky.com 32-b.it 360digit.com 3-a.net 3dxtras.com 3n.cc 3trust.com 3utilities.com 404.mn 4dq.com 4khdcamera.com 4mydomain.com 4pu.com 4twenty.us 64-b.it 688.org 69.mu ddnsapp.com ddns.com.br ddns.com.co ddns.winco.com.br de-a.org dearabba.org death-by-monkeys.com demosoftonline.com demoteam.ch dh3.com digikabel.hu digitalgroupe.com dip.jp ditchyourip.com divx.se diyplans.org dmtr.ru dnet.hu dnmcoffman.com dns04.com dns05.com dns1.us dns2.us dnsabr.com dns-auth.com dns-auth.net dns-cloud.net dns-dns.com dnsfailover.net dnsiskinky.com d-n-s.name dnsnet.info dnsnew.org d-n-s.org.uk dnspod.cn dnsrd.com dns-report.com dns-stuff.com dyn-access.biz dynamai.com dynamicdns.co dynamicdns.com zonomi.com darsite.com dns4biz.de dnsmadeeasy.com dnspark.com dtdns.com dynaccess.de dynamip.com dyn.ro dyndsl.com dynip.com dyns.cx dynup.net homepc.org hldns.com minidns.net myserver.org nettica.com ods.org planetdns.net prout.be sitelutions.com staticcling.org whyi.org xname.org widge.net worldwidedns.net activedns.co.za dyndnsservices.com zerigo.com yi.org thatip.com system-ns.com nubem.com nicolas.cx dynfree.com dyndns.berlin dynamicdomain.net hn.org dumb1.com wikababa.com dynamic-dns.net servequake.com tzo.net tzo.org tzo.cc freelancedeveloper.com ohflip.com microtech.co.gg easydns4u.com weedns.com b0b.org zoneedit.com easydns.com .uk.to anondns.net authorizeddns.net authorizeddns.org authorizeddns.us avandns.com boxathome.net changeip.biz changeip.co.uk changeip.me changeip.name changeip.us cleansite.biz cleansite.info cleansite.us clienturl.net cloudns.asia cloudns.be cloudns.cc cloudns.ch cloudns.cl cloudns.in cloudns.info cloudns.net cloudns.org codns.com con-ip.com dnyp.com dropfiles.net duia.eu duia.ro duia.us dvrcam.info dvr-ddns.com dyn-access.info dyn-access.net dyn-access.org dynamicdns.me.uk dynamicdns.org.uk dynamic-dns.us dynamic.domains dynamic-m.com dynamisches-dns.de dynathome.net dyn.ch dyndns.icu dyndns.ip.org dyndns.pro dyndns.za.org dynect.net dynet.com dynip.org dyn.mk dynns.com dyns.be dynssl.com dynuddns.com dynuddns.net dynu.systems dynv4.net dynv6.com dyn-vpn.de dyyndns.net easydns.info easydns.net easydns.org entrydns.net entrydns.org expired-dns.com ez-ip.net fagdns.com feste-ip.net freeddns.com freeddns.uk freeddns.us freedynamicdns.net freedynamicdns.org freetcp.com freshdns.com gslb.me h0stname.net hldns.ru home.kg homelinuxserver.org homenode.ca homepc.it homesecuritymac.com homesecuritypc.com hopto.me host2go.net https443.net https443.org ieserver.net ip-ddns.com ip-dynamic.com ipupdater.com isageek.net it.cx ivc.cc ix.tc iz.rs lflink.com lflinkup.com lflinkup.net lflinkup.org loginto.me loseyourip.com metadns.cx mooo.info myddns.com myddns.rocks mydns.bz mydns.jp myftp.info myftp.name myiphost.com myip.org mynetav.com mynetav.net mynetav.org myonlineportal.com myonlineportal.net mypcanywhere.org mysecuritycamera.com mysecuritycamera.net mysecuritycamera.org .my.to my-vigor.de my-wan.de mywww.biz nat-ddns.com netcraze.pro no-ip.co.uk noipdns.com noipdns.net no-ip.fr noipfreedns.com noip.net noip.pl noiptos.com noip.us nowddns.com now-dns.net now-dns.org now-dns.top now.im ns01.biz ns01.info ns01.us ns02.biz ns02.info ns02.us ns1.name ns2.name ns3.name nufszone.com nx.tc ocry.com oemdns.com onedumb.com onmypc.biz onmypc.info onmypc.net onmypc.org onmypc.us onthewifi.com ooguy.com opior.com otzo.com ownip.net packeting.eu php-dev.net planetdns.ca pointto.us port0.org port25.biz portfwd.com portrelay.com privatedns.com privatedns.org proxydns.com punked.us .qc.to quicksytes.com raspberryip.com resolve.bar .ro.lt .ron.si .root.sx routemehome.com .rr.nu .rum.si scay.net seahorsenet.com securityexploits.com securitytactics.com semelcgmf.com sendsmtp.com sequoiapartners.com serendipityshores.com servecounterstrike.com serveexchange.com servehalflife.com serveirc.com servep2p.com servepics.com servernux.com serverpit.com serverthuis.com servesarcasm.com serveuser.com serveusers.com servehumour.com sexidude.com sexmistrz.pl sexxxy.biz shadir.com sharkltd.com sheepindonesia.org shekinahphotography.com shitcunt.info shogun.ca showmyhomes.com silksky.com simplecharity.com sixth.biz slasdot.com sline.net slyip.net smelly.cc socialadhesion.com softether.net solfa.org solidmation.com sonnish.com spacetechnology.net spectrumnet.bg spelar.se spottt.com spr.io sqlconcepts.com squirly.info srvdns.de ssitech.bg ssl443.org ssmailer.com star.is stemmetje.com stes.fi stfu-kthx.net stocktester.ru stoupin.ru strato.com stroyexpert.org stufftoread.com stughead.com stuns.org sumibi.org sundby.com surak.kz surfnet.ca syno-ds.de synology-diskstation.de synology-ds.de synoserver.com syntereo.com sysadminetworks.com tallison.com tamaragibson.com tantrum.org tcp4.me tdkare.ru techproddns.com tedfullwood.com tekkennetwork.com teleconomiser.com texasdollies.com thaieasydns.com thddns.net theblacklist.org the-button.com thehomeserver.net themcmillans.org thenest.org thenme.net thesemmels.com theworkpc.com thingsnewandused.com tinyrealm.com tobuy.us toh.info t-online.hu topdns.com toshibanetcam.com toythieves.com trickip.net trickip.org trieditmyself.com tru.io truthvid.com tscng.org tth.cl tunnelbroker.net tvlinux.com twodns.de twsuser.com".split(" ")
         private val BLOCKED_HOST_PREFIX = "192.168. 10. 127.".split(" ")
+        private val BLOCKED_HOST_EXACT_SET = BLOCKED_HOST_EXACT.toHashSet()
+        private val BLOCKED_HOST_SUFFIX_SET = BLOCKED_HOST_SUFFIX.map { it.trimStart('.') }.toHashSet()
+        @Volatile private var lastGoodHost = 0
+        private val QUALITY_DIM = Regex("\\s*[xX×*]\\s*")
+        private val QUALITY_UHD = Regex("^(?:uhd|4k)([2-9]\\d{2}|\\d{4})")
+        private val QUALITY_8K = Regex("^8k([2-9]\\d{2}|\\d{4})")
+        private val QUALITY_QHD = Regex("^(?:2k|qhd|wqhd)([2-9]\\d{2}|\\d{4})")
+        private val QUALITY_FHD = Regex("^(?:fhd|fullhd)([2-9]\\d{2}|\\d{4})")
+        private val QUALITY_HDSD = Regex("^(?:hd|sd)([2-9]\\d{2}|\\d{4})")
+        private val QUALITY_NUM = Regex("(\\d{2,4})(?:[pi]|hd|fhd|uhd|sd)")
         private val HOSTS = listOf(
             "https://api6.aoneroom.com",
             "https://api5.aoneroom.com",
@@ -268,7 +278,8 @@ class MovieBoxHDProvider : MainAPI() {
                 if (bootstrap) bootstrapRoundGen = identityGen
                 identityGen to clientInfo
             }
-            for (host in HOSTS) {
+            for (hostIdx in HOSTS.indices.map { (lastGoodHost + it) % HOSTS.size }) {
+                val host = HOSTS[hostIdx]
                 // Re-read per host: an earlier host's error response may
                 // have just handed us a valid token via x-user.
                 val authToken = synchronized(identityLock) {
@@ -315,7 +326,7 @@ class MovieBoxHDProvider : MainAPI() {
                     } catch (_: StackOverflowError) {
                         null
                     }
-                    if (parsed != null) return parsed
+                    if (parsed != null) { lastGoodHost = hostIdx; return parsed }
                     lastError = "HTTP 200 with non-JSON body from $host"
                     continue
                 }
@@ -413,16 +424,16 @@ class MovieBoxHDProvider : MainAPI() {
     }
 
     private fun qualityOf(raw: String): Int =
-        raw.trim().take(20000).replace("-", "").replace("_", "").trim('[', ']').replace(Regex("\\s*[xX×*]\\s*"), "x").split(',', ';', '|', ' ', '/').mapNotNull { tok ->
+        raw.trim().take(20000).replace("-", "").replace("_", "").trim('[', ']').replace(QUALITY_DIM, "x").split(',', ';', '|', ' ', '/').mapNotNull { tok ->
             val t = tok.trim().lowercase(Locale.ROOT)
             when {
-                t.startsWith("4k") || t.startsWith("uhd") -> Regex("^(?:uhd|4k)([2-9]\\d{2}|\\d{4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 2160
-                t.startsWith("8k") -> Regex("^8k([2-9]\\d{2}|\\d{4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 4320
-                t.startsWith("2k") || t.startsWith("qhd") || t.startsWith("wqhd") -> Regex("^(?:2k|qhd|wqhd)([2-9]\\d{2}|\\d{4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 1440
-                t.startsWith("fhd") || t.startsWith("fullhd") -> Regex("^(?:fhd|fullhd)([2-9]\\d{2}|\\d{4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 1080
-                t.startsWith("hd") && !t.startsWith("hdr") -> Regex("^(?:hd|sd)([2-9]\\d{2}|\\d{4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 720
-                t.startsWith("sd") && !t.startsWith("sdr") -> Regex("^(?:hd|sd)([2-9]\\d{2}|\\d{4})").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 480
-                else -> Regex("(\\d{2,4})(?:[pi]|hd|fhd|uhd|sd)").find(t)?.groupValues?.get(1)?.toIntOrNull()
+                t.startsWith("4k") || t.startsWith("uhd") -> QUALITY_UHD.find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 2160
+                t.startsWith("8k") -> QUALITY_8K.find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 4320
+                t.startsWith("2k") || t.startsWith("qhd") || t.startsWith("wqhd") -> QUALITY_QHD.find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 1440
+                t.startsWith("fhd") || t.startsWith("fullhd") -> QUALITY_FHD.find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 1080
+                t.startsWith("hd") && !t.startsWith("hdr") -> QUALITY_HDSD.find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 720
+                t.startsWith("sd") && !t.startsWith("sdr") -> QUALITY_HDSD.find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 480
+                else -> QUALITY_NUM.find(t)?.groupValues?.get(1)?.toIntOrNull()
                     ?: t.split("x").mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 }?.minOrNull()
                     ?: t.toIntOrNull()
             }?.takeIf { it in 1..4320 }
@@ -512,7 +523,6 @@ class MovieBoxHDProvider : MainAPI() {
 
     // ------------------------------------------------------------------ parse
 
-    private fun subjectsOf(node: JSONObject?): List<JSONObject> = subjectsWithRaw(node).first
     private fun subjectsWithRaw(node: JSONObject?): Pair<List<JSONObject>, Int> {
         node ?: return emptyList<JSONObject>() to 0
         val out = mutableListOf<JSONObject>()
@@ -696,8 +706,12 @@ class MovieBoxHDProvider : MainAPI() {
             }
         }
         val sorted = if (kind == "list" || kind == "genre") raw.sortedByDescending { it.optString("releaseDate").trim().takeIf { d -> d.length >= 8 && d[0].isDigit() }?.split("-")?.joinToString("-") { p -> p.padStart(2, '0') } ?: "" } else raw
-        val list = sorted.asSequence().mapNotNull { it.toSearchResponse(onlyType, filterContent = true, strictWestern = strictWestern) }
+        val mapped = sorted.asSequence().mapNotNull { it.toSearchResponse(onlyType, filterContent = true, strictWestern = strictWestern) }
             .distinctBy { it.url }.take(200).toList()
+        val list = if (kind == "keyword") {
+            val relevant = mapped.filter { Regex("(?i)\\b" + Regex.escape(value) + "\\b").containsMatchIn(it.name) }
+            relevant.ifEmpty { mapped }
+        } else mapped
 
         // hasNext from the raw page size: a full page that filters down to
         // empty must not stop pagination.
@@ -841,6 +855,7 @@ class MovieBoxHDProvider : MainAPI() {
                 if (se in 1..100 && ep in 1..10000 && epTitles.size < 10000 &&
                     "$se|$ep" !in epTitles) epTitles["$se|$ep"] = t
             }
+            if (pageItems.isEmpty()) break
             if (res.optJSONObject("pager")?.optBoolean("hasMore") != true) break
             page++
         }
@@ -916,6 +931,7 @@ class MovieBoxHDProvider : MainAPI() {
                     val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(sid)}&se=1&ep=1&page=$fpage") ?: break
                     val pageItems = res.optJSONArray("list")?.objects() ?: emptyList()
                     items += pageItems.take(10000 - items.size)
+                    if (pageItems.isEmpty()) break
                     if (res.optJSONObject("pager")?.optBoolean("hasMore") != true) break
                     fpage++
                 }
@@ -1160,8 +1176,8 @@ class MovieBoxHDProvider : MainAPI() {
         val hostLow = host.lowercase(Locale.ROOT)
         if (hostLow == "localhost" || hostLow.endsWith(".localhost") ||
             hostLow == "localhost.localdomain" || hostLow.endsWith(".localhost.localdomain") ||
-            BLOCKED_HOST_EXACT.any { hostLow == it } ||
-            BLOCKED_HOST_SUFFIX.any { hostLow.endsWith(it) } ||
+            hostLow in BLOCKED_HOST_EXACT_SET ||
+            hostLow.split(".").let { parts -> parts.indices.any { i -> parts.drop(i).joinToString(".") in BLOCKED_HOST_SUFFIX_SET } } ||
             BLOCKED_HOST_PREFIX.any { hostLow.startsWith(it) } ||
             listOf(".local", ".localdomain", ".private", ".router", ".home.arpa", ".internal", ".onion", ".invalid", ".test", ".example", ".lan", ".home", ".corp", ".intranet", ".alt")
                 .any { hostLow.endsWith(it) }) return false
@@ -1225,7 +1241,7 @@ class MovieBoxHDProvider : MainAPI() {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
             val streams = ((play.optJSONArray("streams")?.objects() ?: emptyList()) +
                 (play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()))
-                .filter { isPlayableUrl(it.optString("url")) }.sortedByDescending { qualityOf(it.optString("resolutions")) }.distinctBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && !c.let { v -> v.equals("null", true) || v.equals("undefined", true) } && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }.take(2000).groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && !c.let { v -> v.equals("null", true) || v.equals("undefined", true) } && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
+                .filter { isPlayableUrl(it.optString("url")) }.map { it to qualityOf(it.optString("resolutions")) }.sortedByDescending { it.second }.map { it.first }.distinctBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && !c.let { v -> v.equals("null", true) || v.equals("undefined", true) } && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }.take(2000).groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && !c.let { v -> v.equals("null", true) || v.equals("undefined", true) } && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
                 .values.map { group ->
                     val best = group.maxBy { st ->
                         qualityOf(st.optString("resolutions"))
@@ -1287,23 +1303,6 @@ class MovieBoxHDProvider : MainAPI() {
 
         // 1. Movies (and some series) expose ready-made files here.
         var detail = dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}")
-        fun usableDetectors(o: JSONObject?): Boolean {
-            var scanned = 0
-            for (d in o?.optJSONArray("resourceDetectors")?.objects() ?: emptyList()) {
-                if (episode == 0 && isPlayableUrl(d.optString("downloadUrl"))) return true
-                for (res in d.optJSONArray("resolutionList")?.objects() ?: emptyList()) {
-                    if (++scanned > 20000) return false
-                    val resEp = (res.optInt("episode", 0).takeIf { it > 0 } ?: res.optInt("ep", 0))
-                    val resSe = res.optInt("se", 0)
-                    val wanted = listOf(episode, season * 100 + episode, season * 10000 + episode)
-                    if ((episode == 0 || resEp == 0 || resEp in wanted) &&
-                        (episode == 0 || resSe == 0 || resSe == season) &&
-                        (isPlayableUrl(res.optString("resourceLink")) || isPlayableUrl(res.optString("url"))))
-                        return true
-                }
-            }
-            return false
-        }
         fun usableDetailPath(o: JSONObject?): Boolean {
             val seg = o?.optString("detailUrl").orEmpty()
                 .substringBefore("?").substringBefore("#").trimEnd('/').substringAfterLast("/")
@@ -1378,7 +1377,7 @@ class MovieBoxHDProvider : MainAPI() {
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             var webCount = 0
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()
-                ?.filter { isPlayableUrl(it.optString("url")) }?.sortedByDescending { qualityOf(it.optString("resolutions")) }?.distinctBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && !c.let { v -> v.equals("null", true) || v.equals("undefined", true) } && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }?.take(2000)?.groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && !c.let { v -> v.equals("null", true) || v.equals("undefined", true) } && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
+                ?.filter { isPlayableUrl(it.optString("url")) }?.map { it to qualityOf(it.optString("resolutions")) }?.sortedByDescending { it.second }?.map { it.first }?.distinctBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && !c.let { v -> v.equals("null", true) || v.equals("undefined", true) } && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }?.take(2000)?.groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && !c.let { v -> v.equals("null", true) || v.equals("undefined", true) } && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
                 ?.values?.map { g -> g.maxBy { st -> qualityOf(st.optString("resolutions")) } }
                 ?.forEach { stream ->
                 if (webCount >= 30) return@forEach

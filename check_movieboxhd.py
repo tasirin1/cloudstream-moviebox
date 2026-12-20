@@ -69,15 +69,15 @@ bearer = None
 client_info = None
 
 def read_capped(r, n):
-    out = b""
-    while len(out) < n:
+    chunks = []; total = 0
+    while total < n:
         if DEADLINE and time.monotonic() > DEADLINE:
             raise SystemExit("FAIL: deadline exceeded while reading body")
-        chunk = r.read(min(65536, n - len(out)))
+        chunk = r.read(min(65536, n - total))
         if not chunk:
             break
-        out += chunk
-    return out
+        chunks.append(chunk); total += len(chunk)
+    return b''.join(chunks)
 
 
 def check(cond, msg):
@@ -386,7 +386,8 @@ def request(path_q, method="GET", body=None, bootstrap=False):
                     if len(_raw) > 8_388_608 or not json_depth_ok(_raw):
                         errors.append(f"{host} body too large/deep")
                         continue
-                    root = json_loads_strict(decode_body(_raw)) if ktrim(decode_body(_raw)) or not bootstrap else {}
+                    _txt = decode_body(_raw)
+                    root = json_loads_strict(_txt) if ktrim(_txt) or not bootstrap else {}
                     if isinstance(root, dict):
                         return root
                     errors.append(f"{host} non-object JSON root")
@@ -486,6 +487,17 @@ def main():
     if not bearer:
         print("WARN: no guest token from bootstrap; provider continues tokenless")
 
+    # Genre/keyword home rows must not silently go empty.
+    for _genre in ("Horror", "Action", "Comedy", "Romance", "Thriller", "Sci-Fi", "Crime", "Fantasy"):
+        _d = data_of(request("/wefeed-mobile-bff/subject-api/list", "POST", json.dumps(
+            {"page": 1, "perPage": 20, "channelId": "1", "classify": "All", "country": "All",
+             "year": "All", "genre": _genre, "sort": "Latest"}, separators=(",", ":"))))
+        check(subjects_of(_d), f"genre category {_genre} empty")
+    for _kw in ("Marvel", "DC", "Disney", "Pixar"):
+        _d = data_of(request("/wefeed-mobile-bff/subject-api/search/v2", "POST",
+            json.dumps({"keyword": _kw, "page": 1, "perPage": 20}, separators=(",", ":"))))
+        check(subjects_of(_d), f"keyword category {_kw} empty")
+
     # Find a series that actually has dub labels; try several candidates.
     sid = det = dubs = None
     for kw in ("squid game", "stranger things", "money heist", "wednesday"):
@@ -513,7 +525,7 @@ def main():
             if not _cid or _cid in _seen_c or not _allowed(s):
                 continue
             _seen_c.add(_cid); _cands.append(s)
-            if len(_cands) >= 200:
+            if len(_cands) >= 40:
                 break
         for s in _cands:
             if opt_int(s.get("subjectType"), 1) not in (2, 7) and "serie" not in java_str(s.get("subjectType")).lower() and java_str(s.get("subjectType")).lower() not in ("tv", "tvseries", "tv_series", "tv series"):
