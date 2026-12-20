@@ -597,7 +597,7 @@ class MovieBoxHDProvider : MainAPI() {
                             prev.optJSONArray(key)?.let { arr ->
                                 (0 until arr.length()).all { arr.optString(it).isBlank() || arr.optString(it) in listOf("{}", "{\"url\":\"\"}", "{\"subjectId\":\"\"}") }
                             } == true) &&
-                            !isJunkValue(o.opt(key))) {
+                            !isJunkValue(o.opt(key)))) {
                         prev.put(key, o.opt(key))
                     }
                 }
