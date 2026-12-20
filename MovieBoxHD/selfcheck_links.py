@@ -188,16 +188,6 @@ def len16(s):
     return sum(2 if ord(c) > 0xFFFF else 1 for c in s)
 
 
-def take16(s, n):
-    out = []
-    used = 0
-    for ch in s:
-        w = 2 if ord(ch) > 0xFFFF else 1
-        if used + w > n:
-            break
-        out.append(ch); used += w
-    return "".join(out)
-
 
 def java_str(v):
     # Mirror JSONObject.optString numeric coercion (Java Double.toString).
@@ -793,8 +783,8 @@ if __name__ == "__main__":
                 _dp = data_of(request(f"/wefeed-mobile-bff/subject-api/play-info?subjectId={_dsid}&se=0&ep=0"))
             except SystemExit:
                 continue
-            _dst = [st for st in dicts(_dp.get("streams")) if playable(st.get("url"))][:30]
-            if any(range_ok(st["url"]) for st in _dst[:30]):
+            _dst = [st for st in dicts(_dp.get("streams")) + dicts((_dp.get("data") or {}).get("streams") if isinstance(_dp.get("data"), dict) else None) if playable(st.get("url"))][:30]
+            if any(range_ok(st["url"], {"Cookie": java_str(st.get("signCookie"))} if java_str(st.get("signCookie")).strip() else None) for st in _dst):
                 _streamable = True; break
     check(_streamable, "play-info streams none streamable")
     if not all(isinstance(st.get("url"), str) and st["url"] for st in streams):

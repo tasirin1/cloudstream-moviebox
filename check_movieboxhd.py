@@ -7,7 +7,7 @@ Mirrors the provider: random device identity, host fallback, one identity
 rotation on soft-ban (401/406/441). Failures raise SystemExit with the
 actual host/status, never a bare assert (asserts vanish under python3 -O).
 """
-import argparse, re, base64, codecs, hashlib, hmac, json, sys, time, urllib.error, urllib.parse, urllib.request, uuid
+import argparse, re, base64, codecs, hashlib, hmac, json, time, urllib.error, urllib.parse, urllib.request, uuid
 
 DEADLINE = None  # set in main(): whole run, not per request
 
@@ -662,8 +662,7 @@ def main():
         items = dicts(_data.get("movieItems")) if isinstance(_data, dict) else []
     except Exception as e:
         raise SystemExit(f"FAIL: recommend endpoint: {type(e).__name__}: {e}")
-    import re as _re
-    india = _re.compile(r"(?<![A-Za-z0-9])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri[ _-]lanka|sri[ _-]lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9])")
+    india = re.compile(r"(?<![A-Za-z0-9])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|sri[ _-]lanka|sri[ _-]lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati)(?![A-Za-z0-9])")
     def _s(v):
         return java_str(v)
     _by = {}
@@ -686,19 +685,21 @@ def main():
     check(usable, f"recommend movieItems has no usable id/name rows ({len(items)} items)")
 
     # Genre/keyword home rows must not silently go empty or irrelevant.
-    # Non-fatal per category: a 403/soft-ban here must not mask the core
-    # checks below; failures are collected and reported together.
+    # Runs after the core checks above; per-category failures are
+    # collected and reported together at the end.
     _cat_bad = []
     for _genre in ("Horror", "Action", "Comedy", "Romance", "Thriller", "Sci-Fi", "Crime", "Fantasy"):
         try:
             _d = data_of(request("/wefeed-mobile-bff/subject-api/list", "POST", json.dumps(
                 {"page": 1, "perPage": 20, "channelId": "1", "classify": "All", "country": "All",
                  "year": "All", "genre": _genre, "sort": "Latest"}, separators=(",", ":"))))
-            _subs = subjects_of(_d)
+            _subs = [x for x in subjects_of(_d)
+                     if ktrim(java_str(x.get("title")) or java_str(x.get("name")))
+                     and not (isinstance(x.get("subjectType"), (int, float)) and int(x["subjectType"]) in (2, 7))]
             if not _subs:
                 _cat_bad.append(f"genre {_genre} empty")
             elif sum(1 for x in _subs if _genre.lower() in java_str(x.get("genre")).lower()
-                     or (_genre == "Sci-Fi" and "science fiction" in java_str(x.get("genre")).lower())) * 2 < len(_subs):
+                     or (_genre == "Sci-Fi" and "science fiction" in java_str(x.get("genre")).lower())) * 2 <= len(_subs):
                 _cat_bad.append(f"genre {_genre} irrelevant (genre param ignored?)")
         except SystemExit as e:
             if "deadline" in str(e):
@@ -708,7 +709,8 @@ def main():
         try:
             _d = data_of(request("/wefeed-mobile-bff/subject-api/search/v2", "POST",
                 json.dumps({"keyword": _kw, "page": 1, "perPage": 20}, separators=(",", ":"))))
-            if not subjects_of(_d):
+            if not [x for x in subjects_of(_d)
+                    if ktrim(java_str(x.get("title")) or java_str(x.get("name")))]:
                 _cat_bad.append(f"keyword {_kw} empty")
         except SystemExit as e:
             if "deadline" in str(e):
