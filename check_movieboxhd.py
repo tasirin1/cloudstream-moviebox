@@ -427,7 +427,7 @@ def data_of(root, allow_subject=True):
         _keys = ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons")
         for key in ("data", "subject"):
             val = root.get(key)
-            if isinstance(val, dict) and any(k in val and ktrim(java_str(val[k])) not in ("", "{}", "[]", "0", '[""]', "[{}]", '[{"subjectId":""}]') for k in _keys):
+            if isinstance(val, dict) and any(k in val and (len(val[k]) > 0 if isinstance(val[k], (list, dict)) else ktrim(java_str(val[k])) not in ('', '0', 'null')) for k in _keys):
                 val = dict(val)
                 _subj = root.get("data") if key == "subject" else root.get("subject")
                 if isinstance(_subj, dict) and _subj is not root.get(key):

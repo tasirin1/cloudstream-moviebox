@@ -631,7 +631,7 @@ def data_of(root, allow_subject=True):
         _keys = ("subjectList","subjects","items","results","title","name","streams","resourceDetectors","dubs","detailUrl","movieItems","extCaptions","data","list","pager","seasons")
         for key in ("data", "subject"):
             val = root.get(key)
-            if isinstance(val, dict) and any(k in val and ktrim(java_str(val[k])) not in ("", "{}", "[]", "0", '[""]', "[{}]", '[{"subjectId":""}]') for k in _keys):
+            if isinstance(val, dict) and any(k in val and (len(val[k]) > 0 if isinstance(val[k], (list, dict)) else ktrim(java_str(val[k])) not in ('', '0', 'null')) for k in _keys):
                 val = dict(val)
                 _subj = root.get("data") if key == "subject" else root.get("subject")
                 if isinstance(_subj, dict) and _subj is not root.get(key):
@@ -784,7 +784,7 @@ if __name__ == "__main__":
             except SystemExit:
                 continue
             _dst = [st for st in dicts(_dp.get("streams")) + dicts((_dp.get("data") or {}).get("streams") if isinstance(_dp.get("data"), dict) else None) if playable(st.get("url"))][:30]
-            if any(range_ok(st["url"], {"Cookie": java_str(st.get("signCookie"))} if java_str(st.get("signCookie")).strip() else None) for st in _dst):
+            if any(range_ok(st["url"], {"Cookie": java_str(st.get("signCookie"))} if java_str(st.get("signCookie")).strip() and java_str(st.get("signCookie")).strip().lower() not in ("null", "undefined") and len(java_str(st.get("signCookie"))) <= 4096 and all(ord(c) == 9 or 32 <= ord(c) <= 126 for c in java_str(st.get("signCookie"))) else None) for st in _dst):
                 _streamable = True; break
     check(_streamable, "play-info streams none streamable")
     if not all(isinstance(st.get("url"), str) and st["url"] for st in streams):

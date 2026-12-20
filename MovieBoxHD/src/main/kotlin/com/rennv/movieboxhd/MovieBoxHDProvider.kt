@@ -460,6 +460,13 @@ class MovieBoxHDProvider : MainAPI() {
             }?.takeIf { it in 1..4320 }
         }.maxOrNull() ?: 0
 
+    private fun isJunkValue(v: Any?): Boolean = when (v) {
+        null, JSONObject.NULL -> true
+        is JSONArray -> v.length() == 0 || (v.length() == 1 && isJunkValue(v.opt(0)))
+        is JSONObject -> v.length() == 0 || (v.length() == 1 && (v.optString("url") == "" && v.has("url") || v.optString("subjectId") == "" && v.has("subjectId")))
+        else -> v.toString().trim().replace(" ", "") in listOf("", "{}", "[]", "0", "0000", "null", "undefined", "{\"url\":\"\"}")
+    }
+
     private fun pickData(root: JSONObject): JSONObject? {
         val usableKeys = listOf("subjectList", "subjects", "items", "results", "title", "name", "streams", "resourceDetectors", "dubs", "detailUrl", "movieItems", "extCaptions", "data", "list", "pager", "seasons")
         val picked = root.optJSONObject("data")?.takeIf { d -> usableKeys.any { k ->
@@ -467,7 +474,7 @@ class MovieBoxHDProvider : MainAPI() {
                 is JSONArray -> v.length() > 0 && !(v.length() == 1 && (v.opt(0) == "" || (v.optJSONObject(0)?.length() == 0) || v.optJSONArray(0)?.length() == 0 || v.optJSONObject(0)?.optString("subjectId") == "" && v.optJSONObject(0)?.length() == 1))
                 is JSONObject -> v.length() > 0
                 null -> false
-                else -> v.toString().isNotBlank() && v.toString() != "0"
+                else -> !isJunkValue(v)
             }
         } }
             ?: root.optJSONObject("subject") ?: root.optJSONObject("data")
@@ -476,7 +483,7 @@ class MovieBoxHDProvider : MainAPI() {
             if (picked != null && subj !== picked) {
                 val ks = subj.keys()
                 while (ks.hasNext()) { val k = ks.next()
-                    if (!picked.has(k) || picked.optString(k).isBlank() || picked.optString(k).trim().replace(" ", "") in listOf("{}", "[]", "0", "null", "[{}]", "[{\"subjectId\":\"\"}]", "[[]]", "[[{}]]", "{\"url\":\"\"}") || (k == "cover" && !validHttpUrl(picked.optString(k)) && !validHttpUrl(picked.optJSONObject(k)?.optString("url") ?: "")))
+                    if (!picked.has(k) || isJunkValue(picked.opt(k)) || (k == "cover" && !validHttpUrl(picked.optString(k)) && !validHttpUrl(picked.optJSONObject(k)?.optString("url") ?: "")))
                         picked.put(k, subj.opt(k)) }
             }
         }
@@ -581,7 +588,7 @@ class MovieBoxHDProvider : MainAPI() {
                 while (keys.hasNext()) {
                     val key = keys.next()
                     if (!prev.has(key) || prev.isNull(key) ||
-                        ((prev.optString(key).isBlank() || prev.optString(key).trim() in listOf("{}", "[]", "0", "0000", "null") ||
+                        ((isJunkValue(prev.opt(key)) ||
                             (key == "cover" && !validHttpUrl(prev.optString(key)) && !validHttpUrl(prev.optJSONObject(key)?.optString("url") ?: "")) ||
                             prev.optJSONObject(key)?.let { obj ->
                                 obj.optString("url").isBlank() &&
@@ -590,7 +597,7 @@ class MovieBoxHDProvider : MainAPI() {
                             prev.optJSONArray(key)?.let { arr ->
                                 (0 until arr.length()).all { arr.optString(it).isBlank() || arr.optString(it) in listOf("{}", "{\"url\":\"\"}", "{\"subjectId\":\"\"}") }
                             } == true) &&
-                            o.optString(key).isNotBlank() && o.optString(key) !in listOf("{}", "[]"))) {
+                            !isJunkValue(o.opt(key))) {
                         prev.put(key, o.opt(key))
                     }
                 }
@@ -647,10 +654,11 @@ class MovieBoxHDProvider : MainAPI() {
         val text = resp.body.stringCapped()
         if (!jsonDepthOk(text)) return emptyList()
         val seenRec = mutableSetOf<String>()
-        val recItems = pickData(JSONObject(text))?.optJSONArray("movieItems")?.objects(500).orEmpty()
+        val recItems = pickData(JSONObject(text))?.optJSONArray("movieItems")?.objects().orEmpty()
         val recById = linkedMapOf<String, JSONObject>()
-        recItems.forEach { item ->
-            val k = cleanId(item.optString("id")) ?: return@forEach
+        for (item in recItems) {
+            if (recById.size >= 500) break
+            val k = cleanId(item.optString("id")) ?: continue
             val prev = recById[k]
             if (prev == null) recById[k] = item else {
                 listOf("name", "title", "countryName", "genre", "cover", "tag", "subjectType").forEach { f ->
@@ -721,7 +729,7 @@ class MovieBoxHDProvider : MainAPI() {
                 subjectsWithRaw(dataOf("/wefeed-mobile-bff/subject-api/list", "POST", body))
             }
         }
-        val sorted = if (kind == "list" || kind == "genre") raw.map { it to (it.optString("releaseDate").trim().takeIf { d -> d.length >= 8 && d[0].isDigit() }?.split("-")?.joinToString("-") { p -> p.padStart(2, '0') } ?: "") }.sortedByDescending { it.second }.map { it.first } else raw
+        val sorted = if (kind == "list" || kind == "genre") raw.map { it to (it.optString("releaseDate").take(64).trim().takeIf { d -> d.length >= 8 && d[0].isDigit() }?.split("-")?.joinToString("-") { p -> p.padStart(2, '0') } ?: "") }.sortedByDescending { it.second }.map { it.first } else raw
         val mapped = sorted.asSequence().mapNotNull { it.toSearchResponse(onlyType, filterContent = true, strictWestern = strictWestern) }
             .distinctBy { it.url }.take(200).toList()
         val list = if (kind == "keyword") {
@@ -755,14 +763,14 @@ class MovieBoxHDProvider : MainAPI() {
         (if (data === root.optJSONObject("subject")) root.optJSONObject("data") else root.optJSONObject("subject"))?.let { subj ->
             if (subj !== data) {
                 val ks = subj.keys()
-                while (ks.hasNext()) { val k = ks.next(); if (!data.has(k) || data.optString(k).isBlank() || data.optString(k).trim().replace(" ", "") in listOf("{}", "[]", "0", "null", "{\"url\":\"\"}", "[{}]", "[{\"subjectId\":\"\"}]", "[[]]", "[[{}]]") || (k == "cover" && !validHttpUrl(data.optString(k)) && !validHttpUrl(data.optJSONObject(k)?.optString("url") ?: ""))) data.put(k, subj.opt(k)) }
+                while (ks.hasNext()) { val k = ks.next(); if (!data.has(k) || isJunkValue(data.opt(k)) || (k == "cover" && !validHttpUrl(data.optString(k)) && !validHttpUrl(data.optJSONObject(k)?.optString("url") ?: ""))) data.put(k, subj.opt(k)) }
             }
         }
         var altDetail: JSONObject? = null
         dataOfOrNull("/wefeed-mobile-bff/subject-api/get?subjectId=${Uri.encode(id)}&detail=1")?.also { altDetail = it }?.let { alt ->
             val ks = alt.keys()
             while (ks.hasNext()) { val k = ks.next()
-                if (!data.has(k) || data.optString(k).isBlank() || data.optString(k).trim().replace(" ", "") in listOf("{}", "[]", "0", "null", "{\"url\":\"\"}", "[{}]", "[{\"subjectId\":\"\"}]", "[[]]", "[[{}]]") || (k == "cover" && !validHttpUrl(data.optString(k)) && !validHttpUrl(data.optJSONObject(k)?.optString("url") ?: ""))) data.put(k, alt.opt(k)) }
+                if (!data.has(k) || isJunkValue(data.opt(k)) || (k == "cover" && !validHttpUrl(data.optString(k)) && !validHttpUrl(data.optJSONObject(k)?.optString("url") ?: ""))) data.put(k, alt.opt(k)) }
         }
         val titleRaw = data.optString("title").trim().takeIf { !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty().ifBlank { data.optString("name").trim().takeIf { !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty() }.take(1000)
         // Strip a trailing " [tag]" only; "[REC]" is a real title.
@@ -772,7 +780,7 @@ class MovieBoxHDProvider : MainAPI() {
             .ifBlank { trimmedTitle }
         if (title.isBlank()) throw Exception("MovieBoxHD: judul tidak ditemukan (id=$id)")
         val plot = data.optString("description").takeIf { !it.trim().let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty().take(20000)
-        val releaseDate = data.optString("releaseDate")
+        val releaseDate = data.optString("releaseDate").take(64)
         val year = yearRegex.find(releaseDate)?.value?.toIntOrNull()?.takeIf { it in 1800..2100 }
         val tags = data.optString("genre").takeIf { !it.trim().let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty().trim().take(1000).split(",", "/", "|", ";", "&").map { it.trim().take(50) }.filter { it.isNotEmpty() && !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.distinctBy { it.lowercase(Locale.ROOT) }.take(20)
         val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: data.optString("cover").takeIf { validHttpUrl(it) }
@@ -947,7 +955,7 @@ class MovieBoxHDProvider : MainAPI() {
                 while (fpage <= 10 && items.size < 10000) {
                     val res = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(sid)}&se=1&ep=1&page=$fpage") ?: break
                     val rawList = res.optJSONArray("list")
-            val pageItems = rawList?.objects() ?: emptyList()
+                    val pageItems = rawList?.objects() ?: emptyList()
                     items += pageItems.take(10000 - items.size)
                     if ((rawList?.length() ?: 0) == 0) break
                     if (res.optJSONObject("pager")?.optBoolean("hasMore") != true) break
@@ -1259,8 +1267,8 @@ class MovieBoxHDProvider : MainAPI() {
         val captionTried = mutableSetOf<List<String>>()
         suspend fun collectFromPlayInfo(sid: String, se: Int, ep: Int) {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
-            val streams = ((play.optJSONArray("streams")?.objects() ?: emptyList()) +
-                (play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()))
+            val streams = ((play.optJSONArray("streams")?.objects(2000) ?: emptyList()) +
+                (play.optJSONObject("data")?.optJSONArray("streams")?.objects(2000) ?: emptyList()))
                 .filter { isPlayableUrl(it.optString("url")) }.map { it to qualityOf(it.optString("resolutions")) }.sortedByDescending { it.second }.map { it.first }.groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && !c.let { v -> v.equals("null", true) || v.equals("undefined", true) } && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
                 .values.take(2000).map { group ->
                     val best = group.maxBy { st ->
@@ -1396,7 +1404,7 @@ class MovieBoxHDProvider : MainAPI() {
             .takeIf { it.length <= 500 && !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } } ?: ""
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             var webCount = 0
-            webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()
+            webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects(2000)
                 ?.filter { isPlayableUrl(it.optString("url")) }?.map { it to qualityOf(it.optString("resolutions")) }?.sortedByDescending { it.second }?.map { it.first }?.groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && !c.let { v -> v.equals("null", true) || v.equals("undefined", true) } && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
                 ?.values?.take(2000)?.map { g -> g.maxBy { st -> qualityOf(st.optString("resolutions")) } }
                 ?.forEach { stream ->
