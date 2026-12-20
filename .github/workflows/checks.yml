@@ -17,4 +17,5 @@ jobs:
       - name: Compile check scripts
         run: python3 -W error -m py_compile check_*.py MovieBoxHD/*.py
       - name: Dependabot YAML parses
-        run: ruby -ryaml -e 'YAML.load_file(".github/dependabot.yml")'
+        run: |
+          ruby -ryaml -e 'd = YAML.load_file(".github/dependabot.yml"); abort "version" unless d["version"] == 2; abort "updates" unless d["updates"].is_a?(Array) && d["updates"].all? { |u| %w[github-actions gradle].include?(u["package-ecosystem"]) }'

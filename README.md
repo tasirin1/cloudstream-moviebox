@@ -33,7 +33,7 @@ ships.
 
 ## Build
 
-Pushes to `main` (except docs, check-script, dependabot-config, or .gitignore-only changes) build the
+Pushes to `main` (except docs, check-script, dependabot-config, checks-workflow, or .gitignore-only changes) build the
 `.cs3` files in GitHub Actions and publish them to the `builds` branch
 together with `plugins.json` and `repo.json`. Pull requests and manual
 runs on other branches build and verify without publishing; a manual

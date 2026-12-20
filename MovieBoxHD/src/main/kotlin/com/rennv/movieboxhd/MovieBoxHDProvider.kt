@@ -469,7 +469,7 @@ class MovieBoxHDProvider : MainAPI() {
         null, JSONObject.NULL -> true
         is JSONArray -> v.length() == 0 || (v.length() <= 8 && (0 until v.length()).all { isJunkValue(v.opt(it)) })
         is JSONObject -> v.length() == 0 || (v.length() == 1 && (v.optString("url") == "" && v.has("url") || v.optString("subjectId") == "" && v.has("subjectId")))
-        else -> v.toString().trim().replace(" ", "") in listOf("", "{}", "[]", "0", "0000", "null", "undefined", "{\"url\":\"\"}", "[{}]", "[[{}]]", "[{\"subjectId\":\"\"}]")
+        else -> v.toString().let { it.isBlank() || (it.length <= 32 && it.trim().replace(" ", "") in listOf("", "{}", "[]", "0", "0000", "null", "undefined", "{\"url\":\"\"}", "[{}]", "[[{}]]", "[{\"subjectId\":\"\"}]")) }
     }
 
     private fun pickData(root: JSONObject): JSONObject? {
@@ -609,8 +609,14 @@ class MovieBoxHDProvider : MainAPI() {
         return ordered to maxOf(ordered.size, maxField, if (resultsTotal > 0 && fieldTotal == resultsTotal && ordered.size >= 10) resultsTotal else 0)
     }
 
-    private fun JSONArray.objects(limit: Int = 10000): List<JSONObject> =
-        (0 until minOf(length(), limit)).mapNotNull { optJSONObject(it) }
+    private fun JSONArray.objects(limit: Int = 10000): List<JSONObject> {
+        val out = ArrayList<JSONObject>(minOf(limit, length()))
+        for (i in 0 until minOf(length(), 10000)) {
+            optJSONObject(i)?.let { out += it }
+            if (out.size >= limit) break
+        }
+        return out
+    }
 
     private fun JSONObject.allowedContent(strictWestern: Boolean = false): Boolean {
         val title = optString("title").trim().take(2000).takeIf { !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty().ifBlank { optString("name").trim().take(2000).takeIf { !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty() }.trim()
@@ -743,7 +749,7 @@ class MovieBoxHDProvider : MainAPI() {
 
         // hasNext from the raw page size: a full page that filters down to
         // empty must not stop pagination.
-        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = maxOf(raw.size, rawCount) >= 20)
+        return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = page < 1000 && maxOf(raw.size, rawCount) >= 20)
     }
 
     override suspend fun search(query: String, pageIn: Int): SearchResponseList {
@@ -754,7 +760,7 @@ class MovieBoxHDProvider : MainAPI() {
         val (raw, rawCount) = subjectsWithRaw(dataOf("/wefeed-mobile-bff/subject-api/search/v2", "POST", body))
         val list = raw.asSequence().mapNotNull { it.toSearchResponse(filterContent = true) }
             .distinctBy { it.url }.take(200).toList()
-        return list.toNewSearchResponseList(hasNext = maxOf(raw.size, rawCount) >= 20)
+        return list.toNewSearchResponseList(hasNext = page < 1000 && maxOf(raw.size, rawCount) >= 20)
     }
 
     override suspend fun load(url: String): LoadResponse {
@@ -1423,7 +1429,7 @@ class MovieBoxHDProvider : MainAPI() {
                 if (if (webCookieKey.isNotBlank()) seenSignedLinks.add(link to webCookieKey) else link !in seenSignedUrls && seenLinks.add(link)) {
                     if (webCookieKey.isNotBlank()) seenSignedUrls += link
                     webCount++
-                    val webCookie = stream.optString("signCookie").takeIf { it.isNotBlank() && !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } && it.length <= 4096 && it.all { c -> c.code == 9 || c.code in 32..126 } }
+                    val webCookie = webCookieKey.takeIf { it.isNotBlank() }
                     val webHeaders = if (webCookie != null) mapOf("Referer" to "$WEB_HOST/", "Cookie" to webCookie) else mapOf("Referer" to "$WEB_HOST/")
                     callback(newVideoLink(link, quality, webHeaders, dubTag(id)))
                     found = true
@@ -1433,6 +1439,7 @@ class MovieBoxHDProvider : MainAPI() {
 
         var detectorLinks = 0
         var detectorScanned = 0
+        val wantedEp = listOf(episode, season * 100 + episode, season * 10000 + episode)
         run detectorScan@{
         detail?.optJSONArray("resourceDetectors")?.objects()?.forEach { detector ->
             if (detectorLinks >= 2500 || detectorScanned >= 20000) return@detectorScan
@@ -1442,7 +1449,6 @@ class MovieBoxHDProvider : MainAPI() {
                 val resSeason = res.optInt("se", 0)
                 // Episode may be plain (5), season*100+ep (205) or
                 // season*10000+ep (20005); 0 means unknown.
-                val wantedEp = listOf(episode, season * 100 + episode, season * 10000 + episode)
                 if (episode > 0 && resEpisode != 0 && resEpisode !in wantedEp) return@forEach
                 if (episode > 0 && resSeason != 0 && resSeason != season) return@forEach
                 val link = res.optString("resourceLink").takeIf { isPlayableUrl(it) }

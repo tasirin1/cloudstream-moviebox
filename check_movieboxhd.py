@@ -309,38 +309,6 @@ def retry_after(value):
     except Exception:
         return 0
 
-import ipaddress, socket
-def _public(url):
-    try:
-        parts = urllib.parse.urlsplit(url)
-    except ValueError:
-        return False
-    if parts.scheme not in ("http", "https"):
-        return False
-    try:
-        if parts.port is not None and not 1 <= parts.port <= 65535:
-            return False
-    except ValueError:
-        return False
-    try:
-        infos = socket.getaddrinfo(parts.hostname or "", None)
-    except Exception:
-        return False
-    return bool(infos) and all(ipaddress.ip_address(i[4][0].split("%")[0]).is_global for i in infos)
-
-class _GuardedRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not _public(newurl):
-            raise urllib.error.URLError(f"redirect to non-public host: {newurl}")
-        new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        old_p, new_p = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
-        if new is not None and ((new_p.hostname, new_p.port) != (old_p.hostname, old_p.port)
-                or (old_p.scheme == "https" and new_p.scheme == "http")):
-            new.headers = {k: v for k, v in new.headers.items()
-                           if k.lower() not in ("authorization", "x-tr-signature", "x-client-token", "x-client-info")}
-        return new
-
-_OPENER = urllib.request.build_opener(_GuardedRedirect)
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -612,6 +580,8 @@ def main():
         _page += 1
         res = data_of(request(f"/wefeed-mobile-bff/subject-api/resource?subjectId={qsid}&se=1&ep=1&page={_page}"))
         rows = dicts(res.get("list"))
+        if not rows:
+            break
         valid += _valid_rows(rows)
     check(valid, f"resource list has no valid se/ep/title rows ({len(rows)} rows)")
     pager = _pager(res)
@@ -687,6 +657,11 @@ def main():
     # Genre/keyword home rows must not silently go empty or irrelevant.
     # Runs after the core checks above; per-category failures are
     # collected and reported together at the end.
+    def _eff_title(x):
+        t = ktrim(java_str(x.get("title")))
+        if t.lower() in ("", "null", "undefined"):
+            t = ktrim(java_str(x.get("name")))
+        return t if t.lower() not in ("null", "undefined") else ""
     _cat_bad = []
     for _genre in ("Horror", "Action", "Comedy", "Romance", "Thriller", "Sci-Fi", "Crime", "Fantasy"):
         try:
@@ -695,11 +670,11 @@ def main():
                  "year": "All", "genre": _genre, "sort": "Latest"}, separators=(",", ":"))))
             _subs = [x for x in subjects_of(_d)
                      if clean_id(x.get("subjectId"))
-                     and ktrim(java_str(x.get("title")) or java_str(x.get("name"))).lower() not in ("", "null", "undefined")
+                     and _eff_title(x)
                      and opt_int(x.get("subjectType"), 1) not in (2, 7)
                      and "serie" not in java_str(x.get("subjectType")).lower()
                      and java_str(x.get("subjectType")).strip().lower() not in ("tv", "tvseries", "tv_series", "tv series", "tv-show", "tv_show", "tv show")
-                     and not india.search((java_str(x.get("title")) + " " + java_str(x.get("countryName")) + " " + java_str(x.get("genre"))).lower())]
+                     and not india.search((_eff_title(x)[:2000] + " " + java_str(x.get("countryName"))[:2000] + " " + java_str(x.get("genre"))[:2000]).lower())]
             if not _subs:
                 _cat_bad.append(f"genre {_genre} empty")
             elif sum(1 for x in _subs if _genre.lower() in java_str(x.get("genre")).lower()
@@ -715,8 +690,8 @@ def main():
                 json.dumps({"keyword": _kw, "page": 1, "perPage": 20}, separators=(",", ":"))))
             if not [x for x in subjects_of(_d)
                     if clean_id(x.get("subjectId"))
-                    and ktrim(java_str(x.get("title")) or java_str(x.get("name"))).lower() not in ("", "null", "undefined")
-                    and not india.search((java_str(x.get("title")) + " " + java_str(x.get("countryName")) + " " + java_str(x.get("genre"))).lower())]:
+                    and _eff_title(x)
+                    and not india.search((_eff_title(x)[:2000] + " " + java_str(x.get("countryName"))[:2000] + " " + java_str(x.get("genre"))[:2000]).lower())]:
                 _cat_bad.append(f"keyword {_kw} empty")
         except SystemExit as e:
             if "deadline" in str(e):

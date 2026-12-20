@@ -7,6 +7,13 @@ concurrency:
 on:
   workflow_dispatch:
   pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'check_*.py'
+      - 'MovieBoxHD/*.py'
+      - '.github/dependabot.yml'
+      - '.github/workflows/checks.yml'
+      - '.gitignore'
   push:
     branches:
       - main
@@ -154,7 +161,7 @@ jobs:
                           bad.append(f"{name}: cs3 entries {sorted(zipped)} != [classes.dex, manifest.json]")
                       manifest = json.loads(z.read("manifest.json"))
                       dex = z.read("classes.dex") if "classes.dex" in zipped else b""
-                  if not dex.startswith(b"dex\n"):
+                  if dex[:8] != b"dex\n035\x00":
                       bad.append(f"{name}: classes.dex bad magic")
                   if manifest.get("name") != e.get("name"):
                       bad.append(f"{name}: manifest name {manifest.get('name')}")

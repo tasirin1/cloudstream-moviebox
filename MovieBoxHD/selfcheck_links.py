@@ -603,7 +603,7 @@ def range_ok(url, headers=None, _depth=0):
                 if m and any(m.groups()):
                     secs = float(m.group(1) or 0) * 31536000 + float(m.group(2) or 0) * 2592000 + float(m.group(3) or 0) * 604800 + float(m.group(4) or 0) * 86400 + float(m.group(5) or 0) * 3600 + float(m.group(6) or 0) * 60 + float(m.group(7) or 0)
                     return secs > 60
-                return b"mediaPresentationDuration" not in blob
+                return False  # no duration evidence: bumper cannot be ruled out
             if any(t in ctype for t in ("text/html", "application/json", "text/plain", "xml")):
                 return False  # error body with 200 is not media
             # A 23s bumper is tiny; a real movie file is not. When the
@@ -805,8 +805,13 @@ if __name__ == "__main__":
         raise SystemExit(f"FAIL: resource: {e}")
     try:
         _cap = data_of(request(f"/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId={SERIES_SID}&streamId="))
-        check(isinstance(_cap.get("extCaptions"), list), "captions extCaptions missing")
-    except SystemExit:
+        check(isinstance(_cap.get("extCaptions"), list)
+              and any(isinstance(c, dict) and (c.get("url") or c.get("language") or c.get("lanName"))
+                      for c in _cap["extCaptions"]),
+              "captions extCaptions missing/empty")
+    except SystemExit as e:
+        if "deadline" in str(e):
+            raise
         print("WARN: caption endpoint failed; provider merges three endpoints")
     # Provider webPlay is non-fatal, but this schema check must fail
     # loudly when H5 breaks, or the regression ships unnoticed.
