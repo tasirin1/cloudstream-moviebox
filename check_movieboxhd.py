@@ -539,9 +539,8 @@ def main():
                 cand_dubs.append(_x)
                 if len(cand_dubs) >= 7:
                     break
-            if cand_dubs and any(clean_id(x.get("subjectId")) in _seen_d
-                   and (ktrim(java_str(x.get("lanName"))) or opt_bool(x.get("original")))
-                   for x in dicts(cand.get("dubs"))):
+            if cand_dubs and any(ktrim(java_str(x.get("lanName"))) or opt_bool(x.get("original"))
+                   for x in cand_dubs):
                 sid, det, dubs = clean_id(s.get("subjectId")), cand, cand_dubs
                 break
         if sid:

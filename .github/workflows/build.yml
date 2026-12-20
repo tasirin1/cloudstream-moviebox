@@ -9,8 +9,8 @@ on:
   pull_request:
     paths-ignore:
       - '**/*.md'
-      - 'check_*.py'
-      - 'MovieBoxHD/*.py'
+      - '**/*.py'
+      - '**/*.py'
       - '.github/dependabot.yml'
       - '.github/workflows/checks.yml'
       - '.gitignore'
@@ -19,8 +19,8 @@ on:
       - main
     paths-ignore:
       - '**/*.md'
-      - 'check_*.py'
-      - 'MovieBoxHD/*.py'
+      - '**/*.py'
+      - '**/*.py'
       - '.github/dependabot.yml'
       - '.github/workflows/checks.yml'
       - '.gitignore'
@@ -164,6 +164,8 @@ jobs:
                       dex = z.read("classes.dex") if "classes.dex" in zipped else b""
                   if dex[:8] != b"dex\n035\x00":
                       bad.append(f"{name}: classes.dex bad magic")
+                  elif len(dex) < 36 or int.from_bytes(dex[32:36], "little") != len(dex):
+                      bad.append(f"{name}: classes.dex file_size header != actual size")
                   if manifest.get("name") != e.get("name"):
                       bad.append(f"{name}: manifest name {manifest.get('name')}")
                   if manifest.get("version") != e.get("version"):
@@ -258,8 +260,12 @@ jobs:
           import hashlib, os
           if sorted(os.listdir("staged")) != ["MovieBox.cs3", "MovieBoxHD.cs3", "plugins.json", "repo.json"]:
               sys.exit(f"staged file set {sorted(os.listdir('staged'))} != expected 4 files")
-          old = {e["name"]: e for e in json.load(open("builds/plugins.json"))}
-          new = {e["name"]: e for e in json.load(open("staged/plugins.json"))}
+          _old_list = json.load(open("builds/plugins.json"))
+          _new_list = json.load(open("staged/plugins.json"))
+          if len(_new_list) != 2 or len(_old_list) != 2:
+              sys.exit(f"plugins.json entry count staged={len(_new_list)} builds={len(_old_list)} != 2")
+          old = {e["name"]: e for e in _old_list}
+          new = {e["name"]: e for e in _new_list}
           if sorted(new) != ["MovieBox", "MovieBoxHD"]:
               sys.exit(f"staged plugin set {sorted(new)} != [MovieBox, MovieBoxHD]")
           for name, e in new.items():

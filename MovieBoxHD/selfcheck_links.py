@@ -805,7 +805,7 @@ if __name__ == "__main__":
     bumper_note = f"bumper filtered ({len(streams)} streams)"
     try:
         _res = data_of(request(f"/wefeed-mobile-bff/subject-api/resource?subjectId={SERIES_SID}&se=1&ep=1&page=1"))
-        check(any(playable(_i.get("resourceLink") or _i.get("url")) for _i in dicts(_res.get("list"))), "resource no playable link (schema changed?)")
+        check(any((playable(_i.get("resourceLink")) or playable(_i.get("url"))) for _i in dicts(_res.get("list"))), "resource no playable link (schema changed?)")
     except SystemExit as e:
         raise SystemExit(f"FAIL: resource: {e}")
     _cap = None
