@@ -60,7 +60,8 @@ class MovieBoxProvider : MainAPI() {
         private val BLOCKED_HOST_SUFFIX = "fritz.box router.asus.com tplinkwifi.net routerlogin.net routerlogin.com freebox.fr asusrouter.com miwifi.com tplinkmodem.net localtest.me lvh.me vcap.me traefik.me local.gd fuf.me localhost.direct localho.st point2this.com attlocal.net tplinkrepeater.net localtls.dev mwlogin.net tendawifi.com linksyssmartwifi.com melogin.cn myfiosgateway.com tplinklogin.net tplinkextender.net tplinkplc.net mynetworksettings.com orbilogin.com mywifiext.net mywifiext.com tplogin.cn falogin.cn hiwifi.com tplinkdeco.net orbilogin.net netgearlogin.com netgearlogin.net dlinkrouter.com itotolink.net netis.cc aterm.me cudy.net cudyre.net zyxelwifi.com att.local.net myfritz.net asuscomm.com quickconnect.to tplinkdns.com mynetgear.com dlinkddns.com duckdns.org no-ip.com no-ip.org ddns.net dyndns.org dynu.com dynv6.net hopto.org zapto.org sytes.net dynalias.com freemyip.com changeip.com afraid.org ngrok.io ngrok.app ngrok-free.app trycloudflare.com loca.lt serveo.net localhost.run myqnapcloud.com myasustor.com buffalonas.com .ts.net pagekite.me localtunnel.me synology.me ui.nabu.casa glddns.com cfargotunnel.com plex.direct sn.mynetname.net myds.me diskstation.me keenetic.link keenetic.pro drayddns.com noip.com myftp.org servehttp.com myvnc.com webhop.me serveminecraft.net bounceme.net redirectme.net viewdns.net pinggy.link localxpose.io lhr.life devtunnels.ms serveousercontent.com bore.pub tunnelto.dev sharedwithexpose.com loclx.io zrok.io tunnelmole.net portmap.io portmap.host localcan.dev trylocalcan.com loophole.site tnas.link tnas2.link netbird.cloud ddnsfree.com ddnsgeek.com freeddns.org kozow.com mywire.org webredirect.org no-ip.biz no-ip.info no-ip.net dyndns-home.com dyndns-at-home.com dyndns-office.com dyndns-remote.com dyndns-server.com wdmycloud.com mycloud.com nabu.casa servegame.com serveftp.com gotdns.com homeip.net homelinux.com homelinux.net homelinux.org dnsalias.com dnsalias.net dnsalias.org dyndns.biz dyndns.info dyndns.tv dyndns.ws mooo.com chickenkiller.com crabdance.com ignorelist.com twilightparadox.com homeftp.net homeftp.org homedns.org ath.cx mine.nu podzone.net podzone.org selfip.com selfip.net selfip.org servebbs.com servebbs.net servebbs.org servegame.org serveftp.org no-ip.ca myftp.biz dscloud.me dscloud.biz dscloud.mobi familyds.com familyds.net familyds.org dsmycloud.com dtdns.net dnsdynamic.org changeip.net changeip.org ipv64.net ddnss.de servebeer.com serveblog.net servemp3.com dyn-o-saur.com kicks-ass.net is-a-geek.com webhop.biz 3322.org oicp.net vicp.cc cpolar.io ezconnect.to spdns.de dynaccess.com dnsdojo.com strangled.net .us.to i234.me mycloudnas.com noip.me gotdns.org webhop.net readycloud.netgear.com homeunix.com homeunix.net homeunix.org hobby-site.com hobby-site.org is-a-chef.com is-a-geek.net is-a-geek.org is-a-guru.com is-a-knight.org is-a-linux-user.org is-a-musician.com is-a-nurse.com is-a-painter.com is-a-player.com is-a-rockstar.com is-a-student.com is-a-teacher.com is-a-techie.com natappfree.cc natapp.cc cpolar.cn cpolar.top telebit.io inlets.dev dyndns-at-work.com dyndns-blog.com dyndns-free.com dyndns-mail.com dyndns-pics.com dyndns-web.com dyndns-wiki.com endofinternet.com endofinternet.net endofinternet.org game-host.org getmyip.com cable-modem.org dynalias.net dynalias.org ngrok.dev socketxp.com publicvm.com rbndr.us rebind.network forwardhq.com ddnss.eu ddnss.org ddnss.at ddnss.nl ddnss.be ddnss.fr ddnss.pl ddnss.dk ddnss.lu ddnss.li myddnss.de ddnss24.de dyndns1.de home-webserver.de myhome-server.de dyn-ip24.de dynip24.eu dyn-ip24.eu dynu.net playit.gg playit.plus joinmc.link tunnl.gg pyjam.as xip.io dyndns.com dyndns.net jumpingcrab.com giize.com gleeze.com srv.us dsmynas.com dsmynas.net dsmynas.org dsweb.me dshost.me keenetic.name rt3.io yoics.net at-band-camp.net barrel-of-knowledge.info better-than.tv blogdns.com blogdns.net blogdns.org blogsite.org boldlygoingnowhere.org broke-it.net buyshouses.net does-it.net doesntexist.com doesntexist.org dontexist.com dontexist.net dontexist.org doomdns.org dvrdns.org dyndns-ip.com dyndns-work.com endoftheinternet.org est-a-la-maison.com est-le-patron.com est-mon-blogueur.com for-better.biz for-more.biz for-our.info for-some.biz ftpaccess.cc game-server.cc gets-it.net groks-the.info groks-this.info ham-radio-op.net here-for-more.info iamallama.com accesscam.org camdvr.org casacam.net linkpc.net myddns.me gotdns.ch packetriot.net is-a-bruinsfan.org is-a-bulls-fan.com is-a-caterer.com is-a-celticsfan.org is-a-designer.com is-a-doctor.com is-a-financialadvisor.com is-a-hunter.com is-a-landscaper.com is-a-lawyer.com is-a-nascarfan.com is-a-patsfan.org is-a-personaltrainer.com is-a-photographer.com is-a-republican.com is-a-socialist.com is-a-soxfan.org is-a-therapist.com merseine.nu shacknet.nu thruhere.net worse-than.tv app.github.dev gitpod.io replit.dev dns.army dns.navy v6.army v6.navy v6.rocks barrell-of-knowledge.info cechire.com dnsdojo.net dnsdojo.org for-the.biz forgot.her.name forgot.his.name from-me.org fuettertdasnetz.de in-the-band.net is-a-anarchist.com is-a-blogger.com is-a-bookkeeper.com is-a-candidate.org is-a-chef.net is-a-chef.org is-a-conservative.com is-a-cpa.com is-a-cubicle-slave.com is-a-democrat.com is-a-green.com is-a-hard-worker.com is-a-liberal.com is-a-libertarian.com is-a-llama.com is-an-accountant.com is-an-actor.com is-an-actress.com is-an-anarchist.com is-an-artist.com is-an-engineer.com is-an-entertainer.com is-by.us is-certified.com is-found.org is-gone.com is-into-anime.com is-into-cars.com is-into-cartoons.com is-into-games.com is-leet.com is-lost.org is-not-certified.com is-saved.org is-slick.com is-uberleet.com is-very-bad.org is-very-evil.org is-very-good.org is-very-nice.org is-very-sweet.org is-with-theband.com isa-geek.com isa-geek.net isa-geek.org isa-hockeynut.com issmarterthanyou.com isteingeek.de istmein.de kicks-ass.org knowsitall.info land-4-sale.us lebtimnetz.de leitungsen.de likes-pie.com likescandy.com merseine.com merseine.org misconfused.org mypets.ws myphotos.cc neat-url.com office-on-the.net on-the-web.tv readmyblog.org remotecam.nu saves-the-whales.com scrapper-site.net scrapping.cc selfip.biz selfip.info sells-for-less.com sells-for-u.com sells-it.net sellsyourhome.org serveftp.net shacknet.biz shacknet.us shaqnet.nu simple-url.com space-to-rent.com stuff-4-sale.org stuff-4-sale.us teaches-yoga.com traeumtgerade.de webhop.info webhop.org writesthisblog.com from-ak.com from-al.com from-ar.com from-ca.com from-ct.com from-dc.com from-de.com from-fl.com from-ga.com from-hi.com from-ia.com from-id.com from-il.com from-in.com from-ks.com from-ky.com from-ma.com from-md.com from-mi.com from-mn.com from-mo.com from-ms.com from-mt.com from-nc.com from-nd.com from-ne.com from-nh.com from-nj.com from-nm.com from-nv.com from-oh.com from-ok.com from-on.com from-pa.com from-pr.com from-ri.com from-sc.com from-sd.com from-tn.com from-tx.com from-ut.com from-va.com from-vt.com from-wa.com from-wi.com from-wv.com from-wy.com from-az.net from-co.net from-la.net from-ny.net dedyn.io spdyn.de gnway.cc vicp.net oicp.vip f3322.net natfrp.cloud localto.net ngrok-free.dev ui.direct ddns.me ddns.info ddns.name ddns.us ddnslive.com ddnsking.com ddnsguru.com ddns-dvr.com angelcamddns.com now-dns.com ydns.io nsupdate.info duiadns.net gl-inet.com diskstation.eu diskstation.org dnshome.de dnsdynamic.net dynamicdns.co.uk dynamicdns.biz dhs.org dhis.org tzo.com dyns.net dipdns.net amcrestddns.com myfoscam.org foscam.org dyn.ee dynserv.com dynserv.net dynserv.org dyndns.dk kyed.com lir.dk yaboo.dk dns2go.com idleplay.net darktech.org etowns.com user32.com tftpd.net ddns.nu goip.de dy.fi dynvpn.de selfhost.eu fixip.org ipfix.it able.or.kr ddo.jp dnsever.com dyndns.it dyndnss.net dynsip.org 3322.net 8866.net xicp.net oray.com 123nat.com all123.net iok.la cjb.net cable.nu optus.nu evangelion.nu dynamic-site.net dnsd.be dnsexit.com desec.io ddns.me.uk ddns.mobi ddns.ms ddnssec.de dhcp.biz dns-dynamic.net dnsdyn.net dnset.com dnsfor.me dnshome.icu dnsname.org dnsomatic.com dnsup.net doomdns.com dynip.dev phone-home.org tuns.sh repl.co replit.app 001www.com 0rg.us 0x.no 100mountain.com 10dv.com 10x.es 120v.ac 1337.cx 16-b.it 1cooldns.com 1dumb.com 24-7.ro 25u.com 2fine.de 2mydns.net 2p.fm 2waky.com 32-b.it 360digit.com 3-a.net 3dxtras.com 3n.cc 3trust.com 3utilities.com 404.mn 4dq.com 4khdcamera.com 4mydomain.com 4pu.com 4twenty.us 64-b.it 688.org 69.mu ddnsapp.com ddns.com.br ddns.com.co ddns.winco.com.br de-a.org dearabba.org death-by-monkeys.com demosoftonline.com demoteam.ch dh3.com digikabel.hu digitalgroupe.com dip.jp ditchyourip.com divx.se diyplans.org dmtr.ru dnet.hu dnmcoffman.com dns04.com dns05.com dns1.us dns2.us dnsabr.com dns-auth.com dns-auth.net dns-cloud.net dns-dns.com dnsfailover.net dnsiskinky.com d-n-s.name dnsnet.info dnsnew.org d-n-s.org.uk dnspod.cn dnsrd.com dns-report.com dns-stuff.com dyn-access.biz dynamai.com dynamicdns.co dynamicdns.com zonomi.com darsite.com dns4biz.de dnsmadeeasy.com dnspark.com dtdns.com dynaccess.de dynamip.com dyn.ro dyndsl.com dynip.com dyns.cx dynup.net homepc.org hldns.com minidns.net myserver.org nettica.com ods.org planetdns.net prout.be sitelutions.com staticcling.org whyi.org xname.org widge.net worldwidedns.net activedns.co.za dyndnsservices.com zerigo.com yi.org thatip.com system-ns.com nubem.com nicolas.cx dynfree.com dyndns.berlin dynamicdomain.net hn.org dumb1.com wikababa.com dynamic-dns.net servequake.com tzo.net tzo.org tzo.cc freelancedeveloper.com ohflip.com microtech.co.gg easydns4u.com weedns.com b0b.org zoneedit.com easydns.com .uk.to anondns.net authorizeddns.net authorizeddns.org authorizeddns.us avandns.com boxathome.net changeip.biz changeip.co.uk changeip.me changeip.name changeip.us cleansite.biz cleansite.info cleansite.us clienturl.net cloudns.asia cloudns.be cloudns.cc cloudns.ch cloudns.cl cloudns.in cloudns.info cloudns.net cloudns.org codns.com con-ip.com dnyp.com dropfiles.net duia.eu duia.ro duia.us dvrcam.info dvr-ddns.com dyn-access.info dyn-access.net dyn-access.org dynamicdns.me.uk dynamicdns.org.uk dynamic-dns.us dynamic.domains dynamic-m.com dynamisches-dns.de dynathome.net dyn.ch dyndns.icu dyndns.ip.org dyndns.pro dyndns.za.org dynect.net dynet.com dynip.org dyn.mk dynns.com dyns.be dynssl.com dynuddns.com dynuddns.net dynu.systems dynv4.net dynv6.com dyn-vpn.de dyyndns.net easydns.info easydns.net easydns.org entrydns.net entrydns.org expired-dns.com ez-ip.net fagdns.com feste-ip.net freeddns.com freeddns.uk freeddns.us freedynamicdns.net freedynamicdns.org freetcp.com freshdns.com gslb.me h0stname.net hldns.ru home.kg homelinuxserver.org homenode.ca homepc.it homesecuritymac.com homesecuritypc.com hopto.me host2go.net https443.net https443.org ieserver.net ip-ddns.com ip-dynamic.com ipupdater.com isageek.net it.cx ivc.cc ix.tc iz.rs lflink.com lflinkup.com lflinkup.net lflinkup.org loginto.me loseyourip.com metadns.cx mooo.info myddns.com myddns.rocks mydns.bz mydns.jp myftp.info myftp.name myiphost.com myip.org mynetav.com mynetav.net mynetav.org myonlineportal.com myonlineportal.net mypcanywhere.org mysecuritycamera.com mysecuritycamera.net mysecuritycamera.org .my.to my-vigor.de my-wan.de mywww.biz nat-ddns.com netcraze.pro no-ip.co.uk noipdns.com noipdns.net no-ip.fr noipfreedns.com noip.net noip.pl noiptos.com noip.us nowddns.com now-dns.net now-dns.org now-dns.top now.im ns01.biz ns01.info ns01.us ns02.biz ns02.info ns02.us ns1.name ns2.name ns3.name nufszone.com nx.tc ocry.com oemdns.com onedumb.com onmypc.biz onmypc.info onmypc.net onmypc.org onmypc.us onthewifi.com ooguy.com opior.com otzo.com ownip.net packeting.eu php-dev.net planetdns.ca pointto.us port0.org port25.biz portfwd.com portrelay.com privatedns.com privatedns.org proxydns.com punked.us .qc.to quicksytes.com raspberryip.com resolve.bar .ro.lt .ron.si .root.sx routemehome.com .rr.nu .rum.si scay.net seahorsenet.com securityexploits.com securitytactics.com semelcgmf.com sendsmtp.com sequoiapartners.com serendipityshores.com servecounterstrike.com serveexchange.com servehalflife.com serveirc.com servep2p.com servepics.com servernux.com serverpit.com serverthuis.com servesarcasm.com serveuser.com serveusers.com servehumour.com sexidude.com sexmistrz.pl sexxxy.biz shadir.com sharkltd.com sheepindonesia.org shekinahphotography.com shitcunt.info shogun.ca showmyhomes.com silksky.com simplecharity.com sixth.biz slasdot.com sline.net slyip.net smelly.cc socialadhesion.com softether.net solfa.org solidmation.com sonnish.com spacetechnology.net spectrumnet.bg spelar.se spottt.com spr.io sqlconcepts.com squirly.info srvdns.de ssitech.bg ssl443.org ssmailer.com star.is stemmetje.com stes.fi stfu-kthx.net stocktester.ru stoupin.ru strato.com stroyexpert.org stufftoread.com stughead.com stuns.org sumibi.org sundby.com surak.kz surfnet.ca syno-ds.de synology-diskstation.de synology-ds.de synoserver.com syntereo.com sysadminetworks.com tallison.com tamaragibson.com tantrum.org tcp4.me tdkare.ru techproddns.com tedfullwood.com tekkennetwork.com teleconomiser.com texasdollies.com thaieasydns.com thddns.net theblacklist.org the-button.com thehomeserver.net themcmillans.org thenest.org thenme.net thesemmels.com theworkpc.com thingsnewandused.com tinyrealm.com tobuy.us toh.info t-online.hu topdns.com toshibanetcam.com toythieves.com trickip.net trickip.org trieditmyself.com tru.io truthvid.com tscng.org tth.cl tunnelbroker.net tvlinux.com twodns.de twsuser.com".split(" ")
         private val BLOCKED_HOST_PREFIX = "192.168. 10. 127.".split(" ")
         private val BLOCKED_HOST_EXACT_SET = BLOCKED_HOST_EXACT.toHashSet()
-        private val BLOCKED_HOST_SUFFIX_SET = BLOCKED_HOST_SUFFIX.map { it.trimStart('.') }.toHashSet()
+        private val BLOCKED_HOST_SUFFIX_SET = BLOCKED_HOST_SUFFIX.filter { !it.startsWith(".") }.toHashSet()
+        private val BLOCKED_HOST_DOTTED = BLOCKED_HOST_SUFFIX.filter { it.startsWith(".") }
         @Volatile private var lastGoodHost = 0
         private val QUALITY_DIM = Regex("\\s*[xX×*]\\s*")
         private val QUALITY_UHD = Regex("^(?:uhd|4k)([2-9]\\d{2}|\\d{4})")
@@ -69,6 +70,13 @@ class MovieBoxProvider : MainAPI() {
         private val QUALITY_FHD = Regex("^(?:fhd|fullhd)([2-9]\\d{2}|\\d{4})")
         private val QUALITY_HDSD = Regex("^(?:hd|sd)([2-9]\\d{2}|\\d{4})")
         private val QUALITY_NUM = Regex("(\\d{2,4})(?:[pi]|hd|fhd|uhd|sd)")
+        private val DURATION_RE_1 = Regex("^(?:(\\d+(?:\\.\\d+)?)\\s*(?:h|hours?|hrs?))?\\s*(?:(\\d+(?:\\.\\d+)?)\\s*(?:m|minutes?|mins?))?\\s*(?:(\\d+(?:\\.\\d+)?)\\s*(s|seconds?|secs?)?)?$", RegexOption.IGNORE_CASE)
+        private val DURATION_RE_2 = Regex("^(\\d+):(\\d{1,2})(?::(\\d{1,2}))?$")
+        private val DURATION_RE_3 = Regex("(\\d+(?:\\.\\d+)?)\\s*h", RegexOption.IGNORE_CASE)
+        private val DURATION_RE_4 = Regex("^\\s*(\\d+)\\s*s", RegexOption.IGNORE_CASE)
+        private val DURATION_RE_5 = Regex("(\\d+)")
+        private val DURATION_RE_6 = Regex("^(\\d+)\\s*s$", RegexOption.IGNORE_CASE)
+        private val DURATION_RE_7 = Regex("(\\d+(?:\\.\\d+)?)")
         private val HOSTS = listOf(
             "https://api6.aoneroom.com",
             "https://api5.aoneroom.com",
@@ -82,6 +90,9 @@ class MovieBoxProvider : MainAPI() {
         // The signing key is base64 of another base64 string. One decode gives
         // 40 printable chars, the real HMAC key is the second decode (30 bytes).
         private const val KEY_DEFAULT_B64 = "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
+        private val SIGNING_KEY: ByteArray by lazy {
+            Base64.decode(String(Base64.decode(KEY_DEFAULT_B64, Base64.DEFAULT), Charsets.UTF_8), Base64.DEFAULT)
+        }
 
         private const val MODEL = "22101316G"
         private const val UA =
@@ -241,7 +252,7 @@ class MovieBoxProvider : MainAPI() {
     ): String {
         val canonical = canonicalString(method, accept, contentType, url, body, ts)
         val mac = Mac.getInstance("HmacMD5")
-        mac.init(SecretKeySpec(base64Bytes(String(base64Bytes(KEY_DEFAULT_B64), Charsets.UTF_8)), "HmacMD5"))
+        mac.init(SecretKeySpec(SIGNING_KEY, "HmacMD5"))
         val sig = Base64.encodeToString(mac.doFinal(canonical.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
         return "$ts|2|$sig"
     }
@@ -610,7 +621,7 @@ class MovieBoxProvider : MainAPI() {
         val type = if (optInt("subjectType", 1) in listOf(2, 7) || optString("subjectType").contains("serie", true) || optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) || v.equals("tv-show", true) || v.equals("tv_show", true) || v.equals("tv show", true) }) TvType.TvSeries else TvType.Movie
         if (onlyType != null && type != onlyType) return null
         val cover = optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: optString("cover").takeIf { validHttpUrl(it) }
-        val year = Regex("(?<!\\d)(18|19|20)\\d{2}(?!\\d)").find(optString("releaseDate"))?.value?.toIntOrNull()?.takeIf { it in 1800..2100 }
+        val year = yearRegex.find(optString("releaseDate"))?.value?.toIntOrNull()?.takeIf { it in 1800..2100 }
         return if (type == TvType.TvSeries) newTvSeriesSearchResponse(title, "$id|0|0", type) {
             posterUrl = cover
             this.year = year
@@ -705,12 +716,12 @@ class MovieBoxProvider : MainAPI() {
                 subjectsWithRaw(dataOf("/wefeed-mobile-bff/subject-api/list", "POST", body))
             }
         }
-        val sorted = if (kind == "list" || kind == "genre") raw.sortedByDescending { it.optString("releaseDate").trim().takeIf { d -> d.length >= 8 && d[0].isDigit() }?.split("-")?.joinToString("-") { p -> p.padStart(2, '0') } ?: "" } else raw
+        val sorted = if (kind == "list" || kind == "genre") raw.map { it to (it.optString("releaseDate").trim().takeIf { d -> d.length >= 8 && d[0].isDigit() }?.split("-")?.joinToString("-") { p -> p.padStart(2, '0') } ?: "") }.sortedByDescending { it.second }.map { it.first } else raw
         val mapped = sorted.asSequence().mapNotNull { it.toSearchResponse(onlyType, filterContent = true, strictWestern = strictWestern) }
             .distinctBy { it.url }.take(200).toList()
         val list = if (kind == "keyword") {
-            val relevant = mapped.filter { Regex("(?i)\\b" + Regex.escape(value) + "\\b").containsMatchIn(it.name) }
-            relevant.ifEmpty { mapped }
+            val kw = Regex("(?i)\\b" + Regex.escape(value) + "\\b")
+            mapped.sortedByDescending { kw.containsMatchIn(it.name) }
         } else mapped
 
         // hasNext from the raw page size: a full page that filters down to
@@ -757,7 +768,7 @@ class MovieBoxProvider : MainAPI() {
         if (title.isBlank()) throw Exception("MovieBox: judul tidak ditemukan (id=$id)")
         val plot = data.optString("description").takeIf { !it.trim().let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty().take(20000)
         val releaseDate = data.optString("releaseDate")
-        val year = Regex("(?<!\\d)(18|19|20)\\d{2}(?!\\d)").find(releaseDate)?.value?.toIntOrNull()?.takeIf { it in 1800..2100 }
+        val year = yearRegex.find(releaseDate)?.value?.toIntOrNull()?.takeIf { it in 1800..2100 }
         val tags = data.optString("genre").takeIf { !it.trim().let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty().trim().take(1000).split(",", "/", "|", ";", "&").map { it.trim().take(50) }.filter { it.isNotEmpty() && !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.distinctBy { it.lowercase(Locale.ROOT) }.take(20)
         val poster = data.optJSONObject("cover")?.optString("url")?.takeIf { validHttpUrl(it) } ?: data.optString("cover").takeIf { validHttpUrl(it) }
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7) || data.optString("subjectType").contains("serie", true) || data.optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) || v.equals("tv-show", true) || v.equals("tv_show", true) || v.equals("tv show", true) }
@@ -965,7 +976,7 @@ class MovieBoxProvider : MainAPI() {
     private fun parseDuration(rawValue: String): Int? {
         val value = rawValue.trim().take(100)
         if (value.isBlank() || value.trim().startsWith("-")) return null
-        Regex("^(?:(\\d+(?:\\.\\d+)?)\\s*(?:h|hours?|hrs?))?\\s*(?:(\\d+(?:\\.\\d+)?)\\s*(?:m|minutes?|mins?))?\\s*(?:(\\d+(?:\\.\\d+)?)\\s*(s|seconds?|secs?)?)?$", RegexOption.IGNORE_CASE)
+        DURATION_RE_1
             .find(value.trim())?.let { m ->
                 val plainNumber = m.groupValues[1].isEmpty() && m.groupValues[2].isEmpty() &&
                     !value.contains("s", true)
@@ -980,7 +991,7 @@ class MovieBoxProvider : MainAPI() {
                 }
             }
         // "1:30:00" / "90:00" clock form first, then "1h 30m", then plain minutes.
-        Regex("^(\\d+):(\\d{1,2})(?::(\\d{1,2}))?$").find(value.trim())?.let { m ->
+        DURATION_RE_2.find(value.trim())?.let { m ->
             val a = m.groupValues[1].toIntOrNull() ?: return null
             val b = m.groupValues[2].toIntOrNull() ?: return null
             if (b >= 60) return null
@@ -992,25 +1003,25 @@ class MovieBoxProvider : MainAPI() {
             if (secs <= 0) return null
             return ((secs + 59) / 60).takeIf { it in 1..100000 }?.toInt()
         }
-        Regex("(\\d+(?:\\.\\d+)?)\\s*h", RegexOption.IGNORE_CASE).find(value)?.let { hours ->
+        DURATION_RE_3.find(value)?.let { hours ->
             val h = hours.groupValues[1].toDoubleOrNull() ?: return null
             // "2h45" and "2h 45m" both carry the minutes after the hour.
             val rest = value.substring(hours.range.last + 1)
-            val secAfter = Regex("^\\s*(\\d+)\\s*s", RegexOption.IGNORE_CASE).find(rest)
+            val secAfter = DURATION_RE_4.find(rest)
             if (secAfter != null) {
                 val secs = secAfter.groupValues[1].toLongOrNull() ?: 0
                 return (h * 60 + (secs + 59) / 60).toLong().takeIf { it in 1..100000 }?.toInt()
             }
-            val minutes = Regex("(\\d+)").find(rest)?.groupValues?.get(1)?.toLongOrNull() ?: 0
+            val minutes = DURATION_RE_5.find(rest)?.groupValues?.get(1)?.toLongOrNull() ?: 0
             return (h * 60 + minutes).toLong().takeIf { it in 1..100000 }?.toInt()
         }
         // Seconds-only durations round up to a minute, not 45 minutes.
-        Regex("^(\\d+)\\s*s$", RegexOption.IGNORE_CASE).find(value.trim())?.let { sec ->
+        DURATION_RE_6.find(value.trim())?.let { sec ->
             val v = sec.groupValues[1].toLongOrNull() ?: return null
             return ((v + 59) / 60).takeIf { it in 1..100000 }?.toInt()
         }
         if (value.contains(":")) return null
-        return Regex("(\\d+(?:\\.\\d+)?)").find(value)?.groupValues?.get(1)?.toDoubleOrNull()?.let { kotlin.math.ceil(it).toLong() }
+        return DURATION_RE_7.find(value)?.groupValues?.get(1)?.toDoubleOrNull()?.let { kotlin.math.ceil(it).toLong() }
             ?.takeIf { it in 1..100000 }?.toInt()
     }
 
@@ -1177,7 +1188,9 @@ class MovieBoxProvider : MainAPI() {
         if (hostLow == "localhost" || hostLow.endsWith(".localhost") ||
             hostLow == "localhost.localdomain" || hostLow.endsWith(".localhost.localdomain") ||
             hostLow in BLOCKED_HOST_EXACT_SET ||
-            hostLow.split(".").let { parts -> parts.indices.any { i -> parts.drop(i).joinToString(".") in BLOCKED_HOST_SUFFIX_SET } } ||
+            hostLow in BLOCKED_HOST_SUFFIX_SET || BLOCKED_HOST_DOTTED.any { hostLow.endsWith(it) } ||
+            generateSequence(hostLow.indexOf('.')) { i -> hostLow.indexOf('.', i + 1).takeIf { it >= 0 } }
+                .any { hostLow.substring(it + 1) in BLOCKED_HOST_SUFFIX_SET } ||
             BLOCKED_HOST_PREFIX.any { hostLow.startsWith(it) } ||
             listOf(".local", ".localdomain", ".private", ".router", ".home.arpa", ".internal", ".onion", ".invalid", ".test", ".example", ".lan", ".home", ".corp", ".intranet", ".alt")
                 .any { hostLow.endsWith(it) }) return false

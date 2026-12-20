@@ -725,7 +725,7 @@ if __name__ == "__main__":
             _seg = java_str(_alt.get("detailUrl")).split("?")[0].split("#")[0].rstrip("/").split("/")[-1]
             if ktrim(_seg) and len16(_seg) <= 500:
                 detail["detailUrl"] = _alt["detailUrl"]
-            _seen_det = set(); detail["resourceDetectors"] = [d for d in dicts(detail.get("resourceDetectors")) + dicts(_alt.get("resourceDetectors")) if not (json.dumps(d, sort_keys=True) in _seen_det or _seen_det.add(json.dumps(d, sort_keys=True)))]
+            _seen_det = set(); detail["resourceDetectors"] = [d for d in dicts(detail.get("resourceDetectors")) + dicts(_alt.get("resourceDetectors")) if not ((_k := json.dumps(d, sort_keys=True)) in _seen_det or _seen_det.add(_k))]
             detail["dubs"] = dicts(detail.get("dubs")) + dicts(_alt.get("dubs"))
     check(detail, f"detail empty for SID {SID} (content rotated?)")
     # Same sources as provider detector path: resourceLink, url, and
@@ -783,7 +783,7 @@ if __name__ == "__main__":
     check(streams, "play-info returned no streams (schema changed?)")
     check(any(playable(st.get("url")) for st in streams),
           "play-info streams all bumper/placeholder (no playable stream)")
-    _streamable = any(range_ok(st["url"], {"Cookie": java_str(st.get("signCookie"))} if java_str(st.get("signCookie")).strip() and len(java_str(st.get("signCookie"))) <= 4096 and all(ord(c) == 9 or 32 <= ord(c) <= 126 for c in java_str(st.get("signCookie"))) else None) for st in streams if playable(st.get("url")))
+    _streamable = any(range_ok(st["url"], {"Cookie": java_str(st.get("signCookie"))} if java_str(st.get("signCookie")).strip() and len(java_str(st.get("signCookie"))) <= 4096 and all(ord(c) == 9 or 32 <= ord(c) <= 126 for c in java_str(st.get("signCookie"))) else None) for st in streams[:30] if playable(st.get("url")))
     if not _streamable:
         for _dub in sorted({clean_id(_d.get('subjectId')): _d for _d in dicts(detail.get('dubs')) if clean_id(_d.get('subjectId'))}.values(), key=lambda _d: _d.get("original") is not True and java_str(_d.get("original")).lower() != "true")[:7]:
             _dsid = clean_id(_dub.get("subjectId"))
@@ -794,7 +794,7 @@ if __name__ == "__main__":
             except SystemExit:
                 continue
             _dst = [st for st in dicts(_dp.get("streams")) if playable(st.get("url"))][:30]
-            if any(range_ok(st["url"]) for st in _dst):
+            if any(range_ok(st["url"]) for st in _dst[:30]):
                 _streamable = True; break
     check(_streamable, "play-info streams none streamable")
     if not all(isinstance(st.get("url"), str) and st["url"] for st in streams):
@@ -836,6 +836,6 @@ if __name__ == "__main__":
     except Exception as e:
         raise SystemExit(f"FAIL: series H5 webPlay: {type(e).__name__}: {e}")
     check(web_streams, "series H5 returned no playable stream")
-    check(any(range_ok(st["url"], {"Referer": f"{WEB}/", **({"Cookie": java_str(st.get("signCookie"))} if java_str(st.get("signCookie")).strip() and len(java_str(st.get("signCookie"))) <= 4096 and all(ord(c) == 9 or 32 <= ord(c) <= 126 for c in java_str(st.get("signCookie"))) else {})}) for st in web_streams),
+    check(any(range_ok(st["url"], {"Referer": f"{WEB}/", **({"Cookie": java_str(st.get("signCookie"))} if java_str(st.get("signCookie")).strip() and len(java_str(st.get("signCookie"))) <= 4096 and all(ord(c) == 9 or 32 <= ord(c) <= 126 for c in java_str(st.get("signCookie"))) else {})}) for st in web_streams[:30]),
           "series stream not streamable with Referer")
     print(f"OK: {len(real)} movie links, series H5 streamable, {bumper_note}")

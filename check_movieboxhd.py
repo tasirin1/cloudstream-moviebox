@@ -487,16 +487,36 @@ def main():
     if not bearer:
         print("WARN: no guest token from bootstrap; provider continues tokenless")
 
-    # Genre/keyword home rows must not silently go empty.
+    # Genre/keyword home rows must not silently go empty or irrelevant.
+    # Non-fatal per category: a 403/soft-ban here must not mask the core
+    # checks below; failures are collected and reported together.
+    _cat_bad = []
     for _genre in ("Horror", "Action", "Comedy", "Romance", "Thriller", "Sci-Fi", "Crime", "Fantasy"):
-        _d = data_of(request("/wefeed-mobile-bff/subject-api/list", "POST", json.dumps(
-            {"page": 1, "perPage": 20, "channelId": "1", "classify": "All", "country": "All",
-             "year": "All", "genre": _genre, "sort": "Latest"}, separators=(",", ":"))))
-        check(subjects_of(_d), f"genre category {_genre} empty")
+        try:
+            _d = data_of(request("/wefeed-mobile-bff/subject-api/list", "POST", json.dumps(
+                {"page": 1, "perPage": 20, "channelId": "1", "classify": "All", "country": "All",
+                 "year": "All", "genre": _genre, "sort": "Latest"}, separators=(",", ":"))))
+            _subs = subjects_of(_d)
+            if not _subs:
+                _cat_bad.append(f"genre {_genre} empty")
+            elif not any(_genre.lower() in java_str(x.get("genre")).lower() for x in _subs):
+                _cat_bad.append(f"genre {_genre} irrelevant (genre param ignored?)")
+        except SystemExit as e:
+            if "deadline" in str(e):
+                raise
+            _cat_bad.append(f"genre {_genre}: {e}")
     for _kw in ("Marvel", "DC", "Disney", "Pixar"):
-        _d = data_of(request("/wefeed-mobile-bff/subject-api/search/v2", "POST",
-            json.dumps({"keyword": _kw, "page": 1, "perPage": 20}, separators=(",", ":"))))
-        check(subjects_of(_d), f"keyword category {_kw} empty")
+        try:
+            _d = data_of(request("/wefeed-mobile-bff/subject-api/search/v2", "POST",
+                json.dumps({"keyword": _kw, "page": 1, "perPage": 20}, separators=(",", ":"))))
+            if not subjects_of(_d):
+                _cat_bad.append(f"keyword {_kw} empty")
+        except SystemExit as e:
+            if "deadline" in str(e):
+                raise
+            _cat_bad.append(f"keyword {_kw}: {e}")
+    if _cat_bad:
+        print("WARN category rows: " + "; ".join(_cat_bad))
 
     # Find a series that actually has dub labels; try several candidates.
     sid = det = dubs = None

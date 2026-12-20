@@ -29,7 +29,7 @@ synced from MovieBoxHD); install either one.
 
 Content note: titles signalling Indian/Pakistani/etc. origin are filtered
 out of the home rows and search, matching the categories this repository
-mirrors.
+ships.
 
 ## Build
 
@@ -83,7 +83,7 @@ on those codes, so long sessions recover without an app restart.
 | Purpose | Endpoint |
 |---|---|
 | token bootstrap | `GET /wefeed-mobile-bff/tab-operating` |
-| home rows | `GET /wefeed-mobile-bff/tab/ranking-list`, `POST /wefeed-mobile-bff/subject-api/list` |
+| home rows | `GET /wefeed-mobile-bff/tab/ranking-list`, `POST /wefeed-mobile-bff/subject-api/list` (genre rows), `POST /wefeed-mobile-bff/subject-api/search/v2` (Marvel/DC/Disney/Pixar keyword rows) |
 | search | `POST /wefeed-mobile-bff/subject-api/search/v2` |
 | detail + movie files | `GET /wefeed-mobile-bff/subject-api/get` |
 | seasons | `GET /wefeed-mobile-bff/subject-api/season-info` |

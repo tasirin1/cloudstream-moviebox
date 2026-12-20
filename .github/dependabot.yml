@@ -17,9 +17,10 @@ updates:
       gradle-minor-patch:
         update-types: ["minor", "patch"]
     ignore:
-      # AGP major waits for the Gradle major bump (held deliberately).
+      # AGP major/minor wait for the Gradle bump (8.13 held
+      # deliberately; AGP minor can require a newer Gradle).
       - dependency-name: "com.android.tools.build:gradle"
-        update-types: ["version-update:semver-major"]
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
       # Kotlin 2.5 needs a newer Gradle than the held 8.13; revisit
       # together with the AGP/Gradle major bump.
       - dependency-name: "org.jetbrains.kotlin:kotlin-gradle-plugin"
