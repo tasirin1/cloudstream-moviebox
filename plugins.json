@@ -1,9 +1,9 @@
 [
     {
-        "fileHash": "sha256-e13726639ca4bec3ec8f743f637588ce47cc7a4f7654cb90925d8352c2494575",
+        "fileHash": "sha256-ad92bbe866b584c874ad068fdb3aef18503b51e50b0aa9ae1c0afd2f86f9aec4",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/tasirin1/cloudstream-moviebox",
-        "fileSize": 115973,
+        "fileSize": 115761,
         "status": 3,
         "language": "id",
         "authors": [
@@ -14,17 +14,17 @@
             "Movie",
             "TvSeries"
         ],
-        "version": 191,
+        "version": 192,
         "internalName": "MovieBox",
         "description": "MovieBox (movie-box.co) - kategori trending, genre, Marvel/DC/Disney/Pixar, label dub, judul episode asli",
         "url": "https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/MovieBox.cs3",
         "name": "MovieBox"
     },
     {
-        "fileHash": "sha256-a2eec4c91d82f477989e7d711540b94776bf98fffcb44af14f08b2e4453afdb9",
+        "fileHash": "sha256-59874e169da915fdbd2c499b7a9647b510b066138d402b2880f4926f0bc0b3e1",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/tasirin1/cloudstream-moviebox",
-        "fileSize": 115990,
+        "fileSize": 115802,
         "status": 3,
         "language": "id",
         "authors": [
@@ -35,7 +35,7 @@
             "Movie",
             "TvSeries"
         ],
-        "version": 198,
+        "version": 199,
         "internalName": "MovieBoxHD",
         "description": "MovieBoxHD (movie-box.co) - kategori trending, genre, Marvel/DC/Disney/Pixar, label dub, judul episode asli",
         "url": "https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/MovieBoxHD.cs3",
