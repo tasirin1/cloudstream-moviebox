@@ -576,7 +576,8 @@ class MovieBoxHDProvider : MainAPI() {
         addAll(node.optJSONArray("subjectList"))
         addAll(node.optJSONArray("subjects"))
         addAll(node.optJSONArray("items"))
-        if (out.size < 5000) node.optJSONArray("results")?.objects()?.forEach { r ->
+        if (out.size < 5000) node.optJSONArray("results")?.objects(5000)?.forEach { r ->
+            if (out.size >= 5000) return@forEach
             val _before = fieldTotal; addAll(r.optJSONArray("subjects")); resultsTotal += fieldTotal - _before
         }
         // Dedup across merged fields, filling blanks from later copies.
@@ -598,7 +599,7 @@ class MovieBoxHDProvider : MainAPI() {
                                     (o.optJSONObject(key)?.optString("url")?.isNotBlank() == true || o.optString(key).startsWith("http"))
                             } == true ||
                             prev.optJSONArray(key)?.let { arr ->
-                                (0 until arr.length()).all { arr.optString(it).isBlank() || arr.optString(it) in listOf("{}", "{\"url\":\"\"}", "{\"subjectId\":\"\"}") }
+                                (0 until arr.length()).all { isJunkValue(arr.opt(it)) }
                             } == true) &&
                             !isJunkValue(o.opt(key)))) {
                         prev.put(key, o.opt(key))
@@ -610,6 +611,7 @@ class MovieBoxHDProvider : MainAPI() {
     }
 
     private fun JSONArray.objects(limit: Int = 10000): List<JSONObject> {
+        if (limit <= 0) return emptyList()
         val out = ArrayList<JSONObject>(minOf(limit, length()))
         for (i in 0 until minOf(length(), 10000)) {
             optJSONObject(i)?.let { out += it }
@@ -825,7 +827,7 @@ class MovieBoxHDProvider : MainAPI() {
         // Cap dub variants too: total episodes are bounded below, but
         // each dub is also a season-info request.
         altDetail?.optJSONArray("dubs")?.let { altDubs ->
-                if (altDubs.objects().isNotEmpty()) {
+                if (altDubs.objects(1).isNotEmpty()) {
                     val bySid = linkedMapOf<String, JSONObject>()
                     listOf(data.optJSONArray("dubs"), altDubs).forEach { arr ->
                         arr?.objects(64)?.forEach { d ->
@@ -1370,7 +1372,7 @@ class MovieBoxHDProvider : MainAPI() {
                             }
                         }
                         if (mergedDet.length() > 0) cur.put("resourceDetectors", mergedDet)
-                        if (alt.optJSONArray("dubs")?.objects()?.isNotEmpty() == true) {
+                        if (alt.optJSONArray("dubs")?.objects(1)?.isNotEmpty() == true) {
                             val bySid = linkedMapOf<String, JSONObject>()
                             listOf(cur, alt).forEach { src ->
                                 src.optJSONArray("dubs")?.objects(64)?.forEach { d ->
@@ -1461,7 +1463,7 @@ class MovieBoxHDProvider : MainAPI() {
             }
             // No episode info on downloadUrl: only trust it for movies,
             // otherwise it can be a different episode's file.
-            val direct = if (episode == 0 && detectorLinks < 2500) detector.optString("downloadUrl").takeIf { isPlayableUrl(it) } else null
+            val direct = if (season == 0 && episode == 0 && detectorLinks < 2500) detector.optString("downloadUrl").takeIf { isPlayableUrl(it) } else null
             if (direct != null && detectorLinks < 2500 && direct !in seenSignedUrls && seenLinks.add(direct)) {
                 detectorLinks++
                 callback(newVideoLink(direct, qualityOf(detector.optString("resolution")), dub = dubTag(id)))

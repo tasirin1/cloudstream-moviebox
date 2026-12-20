@@ -35,7 +35,7 @@ ships.
 
 Pushes to `main` (except docs, check-script, dependabot-config, checks-workflow, or .gitignore-only changes) build the
 `.cs3` files in GitHub Actions and publish them to the `builds` branch
-together with `plugins.json` and `repo.json`. Pull requests and manual
+together with `plugins.json` and `repo.json`. Pull requests (except the same docs/script-only changes) and manual
 runs on other branches build and verify without publishing; a manual
 run on `main` publishes like a push. Actions are
 pinned by commit SHA; Dependabot proposes weekly updates.

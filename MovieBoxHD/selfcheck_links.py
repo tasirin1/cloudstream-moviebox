@@ -806,7 +806,7 @@ if __name__ == "__main__":
     try:
         _cap = data_of(request(f"/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId={SERIES_SID}&streamId="))
         check(isinstance(_cap.get("extCaptions"), list)
-              and any(isinstance(c, dict) and (c.get("url") or c.get("language") or c.get("lanName"))
+              and any(isinstance(c, dict) and playable(c.get("url"))
                       for c in _cap["extCaptions"]),
               "captions extCaptions missing/empty")
     except SystemExit as e:

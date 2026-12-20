@@ -539,7 +539,7 @@ def main():
                 cand_dubs.append(_x)
                 if len(cand_dubs) >= 7:
                     break
-            if any(clean_id(x.get("subjectId")) in _seen_d
+            if cand_dubs and any(clean_id(x.get("subjectId")) in _seen_d
                    and (ktrim(java_str(x.get("lanName"))) or opt_bool(x.get("original")))
                    for x in dicts(cand.get("dubs"))):
                 sid, det, dubs = clean_id(s.get("subjectId")), cand, cand_dubs
@@ -579,9 +579,9 @@ def main():
            and opt_bool(_pager(res).get("hasMore"))):
         _page += 1
         res = data_of(request(f"/wefeed-mobile-bff/subject-api/resource?subjectId={qsid}&se=1&ep=1&page={_page}"))
-        rows = dicts(res.get("list"))
-        if not rows:
+        if not res.get("list"):
             break
+        rows = dicts(res.get("list"))
         valid += _valid_rows(rows)
     check(valid, f"resource list has no valid se/ep/title rows ({len(rows)} rows)")
     pager = _pager(res)
@@ -606,7 +606,9 @@ def main():
                 continue
             try:
                 _ds = dicts(data_of(request(f"/wefeed-mobile-bff/subject-api/season-info?subjectId={urllib.parse.quote(_dsid)}")).get("seasons"))
-            except SystemExit:
+            except SystemExit as e:
+                if "deadline" in str(e):
+                    raise
                 continue
             usable_seasons = [x for x in _ds if 1 <= opt_int(x.get("se"), 1) <= 100 and opt_int(x.get("maxEp")) > 0]
             if usable_seasons:

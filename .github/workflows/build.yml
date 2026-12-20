@@ -111,7 +111,8 @@ jobs:
           if not isinstance(entries, list) or not entries:
               sys.exit("plugins.json is empty or not a JSON array")
           bad = []
-          names = [e.get("name") for e in entries]
+          entries = [e if isinstance(e, dict) else {} for e in entries]
+          names = [e.get("name") if isinstance(e.get("name"), str) else "" for e in entries]
           # Both plugins must be present exactly once: a module silently
           # dropping out of the build must not publish as success.
           if sorted(names) != ["MovieBox", "MovieBoxHD"]:
@@ -271,6 +272,10 @@ jobs:
                   sys.exit(f"{name}: staged v{version} older than builds v{old[name]['version']}; refusing rollback")
               if version == old.get(name, {}).get("version") and e.get("fileHash") != old[name].get("fileHash"):
                   sys.exit(f"{name}: same version v{version} but different hash; refusing overwrite")
+          if all(e["version"] == old.get(name, {}).get("version") for name, e in new.items()):
+              for f in ("plugins.json", "repo.json"):
+                  if open(f"staged/{f}", "rb").read() != open(f"builds/{f}", "rb").read():
+                      sys.exit(f"same version but {f} differs from builds; refusing stale metadata overwrite")
           print(f"OK: staged {new} not older than builds {old}")
           PY
           cd "$GITHUB_WORKSPACE/builds"

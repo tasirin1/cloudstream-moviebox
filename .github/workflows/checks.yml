@@ -1,9 +1,10 @@
 name: Checks
 on:
   push:
-    paths: ["check_*.py", "MovieBoxHD/*.py", ".github/dependabot.yml", ".github/workflows/checks.yml"]
+    branches: [main]
+    paths: ["**/*.py", ".github/dependabot.yml", ".github/workflows/checks.yml"]
   pull_request:
-    paths: ["check_*.py", "MovieBoxHD/*.py", ".github/dependabot.yml", ".github/workflows/checks.yml"]
+    paths: ["**/*.py", ".github/dependabot.yml", ".github/workflows/checks.yml"]
 permissions:
   contents: read
 jobs:
@@ -15,7 +16,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Compile check scripts
-        run: python3 -W error -m py_compile check_*.py MovieBoxHD/*.py
+        run: |
+          python3 -W error -m py_compile $(git ls-files '*.py')
       - name: Dependabot YAML parses
         run: |
-          ruby -ryaml -e 'd = YAML.load_file(".github/dependabot.yml"); abort "version" unless d["version"] == 2; abort "updates" unless d["updates"].is_a?(Array) && d["updates"].all? { |u| %w[github-actions gradle].include?(u["package-ecosystem"]) }'
+          ruby -ryaml -e 'd = YAML.load_file(".github/dependabot.yml"); abort "version" unless d["version"] == 2; u = d["updates"]; abort "updates" unless u.is_a?(Array) && u.map { |x| x["package-ecosystem"] }.sort == %w[github-actions gradle] && u.all? { |x| x["directory"] && x.dig("schedule", "interval") }'
