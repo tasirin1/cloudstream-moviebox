@@ -53,9 +53,152 @@ import javax.crypto.spec.SecretKeySpec
  * required by search / play-info / resource.
  */
 class MovieBoxProvider : MainAPI() {
+    // Android 6 (STB B860H) trust store lacks Amazon Root CA 1-4, which
+    // sign the *.aoneroom.com / movie-box.co certificates: every request
+    // died with "Trust anchor for certification path not found". Bundle
+    // those public roots (amazontrust.com, fingerprints verified) and
+    // try them only when the system store rejects the chain. Hostname
+    // verification stays OkHttp's default; nothing is bypassed.
+    private val http: com.lagradost.nicehttp.Requests by lazy {
+        val bundled = java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType()).apply {
+            load(null, null)
+            val cf = java.security.cert.CertificateFactory.getInstance("X.509")
+            AMAZON_ROOTS.byteInputStream().use { input ->
+                cf.generateCertificates(input).forEachIndexed { i, cert ->
+                    setCertificateEntry("amazon-root-$i", cert)
+                }
+            }
+        }
+        fun trustManager(ks: java.security.KeyStore?): javax.net.ssl.X509TrustManager {
+            val f = javax.net.ssl.TrustManagerFactory.getInstance(
+                javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm())
+            f.init(ks)
+            return f.trustManagers.filterIsInstance<javax.net.ssl.X509TrustManager>().first()
+        }
+        val system = trustManager(null)
+        val extra = trustManager(bundled)
+        val composite = object : javax.net.ssl.X509TrustManager {
+            override fun checkClientTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) =
+                system.checkClientTrusted(chain, authType)
+            override fun checkServerTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) {
+                try { system.checkServerTrusted(chain, authType) }
+                catch (e: java.security.cert.CertificateException) { extra.checkServerTrusted(chain, authType) }
+            }
+            override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> =
+                system.acceptedIssuers + extra.acceptedIssuers
+        }
+        val ssl = javax.net.ssl.SSLContext.getInstance("TLS").apply {
+            init(null, arrayOf<javax.net.ssl.TrustManager>(composite), null)
+        }
+        com.lagradost.nicehttp.Requests(
+            okhttp3.OkHttpClient.Builder().sslSocketFactory(ssl.socketFactory, composite).build())
+    }
+
 
     companion object {
         private const val WEB_HOST = "https://movie-box.co"
+        private const val AMAZON_ROOTS = """
+-----BEGIN CERTIFICATE-----
+MIIDQTCCAimgAwIBAgITBmyfz5m/jAo54vB4ikPmljZbyjANBgkqhkiG9w0BAQsF
+ADA5MQswCQYDVQQGEwJVUzEPMA0GA1UEChMGQW1hem9uMRkwFwYDVQQDExBBbWF6
+b24gUm9vdCBDQSAxMB4XDTE1MDUyNjAwMDAwMFoXDTM4MDExNzAwMDAwMFowOTEL
+MAkGA1UEBhMCVVMxDzANBgNVBAoTBkFtYXpvbjEZMBcGA1UEAxMQQW1hem9uIFJv
+b3QgQ0EgMTCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBALJ4gHHKeNXj
+ca9HgFB0fW7Y14h29Jlo91ghYPl0hAEvrAIthtOgQ3pOsqTQNroBvo3bSMgHFzZM
+9O6II8c+6zf1tRn4SWiw3te5djgdYZ6k/oI2peVKVuRF4fn9tBb6dNqcmzU5L/qw
+IFAGbHrQgLKm+a/sRxmPUDgH3KKHOVj4utWp+UhnMJbulHheb4mjUcAwhmahRWa6
+VOujw5H5SNz/0egwLX0tdHA114gk957EWW67c4cX8jJGKLhD+rcdqsq08p8kDi1L
+93FcXmn/6pUCyziKrlA4b9v7LWIbxcceVOF34GfID5yHI9Y/QCB/IIDEgEw+OyQm
+jgSubJrIqg0CAwEAAaNCMEAwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMC
+AYYwHQYDVR0OBBYEFIQYzIU07LwMlJQuCFmcx7IQTgoIMA0GCSqGSIb3DQEBCwUA
+A4IBAQCY8jdaQZChGsV2USggNiMOruYou6r4lK5IpDB/G/wkjUu0yKGX9rbxenDI
+U5PMCCjjmCXPI6T53iHTfIUJrU6adTrCC2qJeHZERxhlbI1Bjjt/msv0tadQ1wUs
+N+gDS63pYaACbvXy8MWy7Vu33PqUXHeeE6V/Uq2V8viTO96LXFvKWlJbYK8U90vv
+o/ufQJVtMVT8QtPHRh8jrdkPSHCa2XV4cdFyQzR1bldZwgJcJmApzyMZFo6IQ6XU
+5MsI+yMRQ+hDKXJioaldXgjUkK642M4UwtBV8ob2xJNDd2ZhwLnoQdeXeGADbkpy
+rqXRfboQnoZsG4q5WTP468SQvvG5
+-----END CERTIFICATE-----
+-----BEGIN CERTIFICATE-----
+MIIFQTCCAymgAwIBAgITBmyf0pY1hp8KD+WGePhbJruKNzANBgkqhkiG9w0BAQwF
+ADA5MQswCQYDVQQGEwJVUzEPMA0GA1UEChMGQW1hem9uMRkwFwYDVQQDExBBbWF6
+b24gUm9vdCBDQSAyMB4XDTE1MDUyNjAwMDAwMFoXDTQwMDUyNjAwMDAwMFowOTEL
+MAkGA1UEBhMCVVMxDzANBgNVBAoTBkFtYXpvbjEZMBcGA1UEAxMQQW1hem9uIFJv
+b3QgQ0EgMjCCAiIwDQYJKoZIhvcNAQEBBQADggIPADCCAgoCggIBAK2Wny2cSkxK
+gXlRmeyKy2tgURO8TW0G/LAIjd0ZEGrHJgw12MBvIITplLGbhQPDW9tK6Mj4kHbZ
+W0/jTOgGNk3Mmqw9DJArktQGGWCsN0R5hYGCrVo34A3MnaZMUnbqQ523BNFQ9lXg
+1dKmSYXpN+nKfq5clU1Imj+uIFptiJXZNLhSGkOQsL9sBbm2eLfq0OQ6PBJTYv9K
+8nu+NQWpEjTj82R0Yiw9AElaKP4yRLuH3WUnAnE72kr3H9rN9yFVkE8P7K6C4Z9r
+2UXTu/Bfh+08LDmG2j/e7HJV63mjrdvdfLC6HM783k81ds8P+HgfajZRRidhW+me
+z/CiVX18JYpvL7TFz4QuK/0NURBs+18bvBt+xa47mAExkv8LV/SasrlX6avvDXbR
+8O70zoan4G7ptGmh32n2M8ZpLpcTnqWHsFcQgTfJU7O7f/aS0ZzQGPSSbtqDT6Zj
+mUyl+17vIWR6IF9sZIUVyzfpYgwLKhbcAS4y2j5L9Z469hdAlO+ekQiG+r5jqFoz
+7Mt0Q5X5bGlSNscpb/xVA1wf+5+9R+vnSUeVC06JIglJ4PVhHvG/LopyboBZ/1c6
++XUyo05f7O0oYtlNc/LMgRdg7c3r3NunysV+Ar3yVAhU/bQtCSwXVEqY0VThUWcI
+0u1ufm8/0i2BWSlmy5A5lREedCf+3euvAgMBAAGjQjBAMA8GA1UdEwEB/wQFMAMB
+Af8wDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBSwDPBMMPQFWAJI/TPlUq9LhONm
+UjANBgkqhkiG9w0BAQwFAAOCAgEAqqiAjw54o+Ci1M3m9Zh6O+oAA7CXDpO8Wqj2
+LIxyh6mx/H9z/WNxeKWHWc8w4Q0QshNabYL1auaAn6AFC2jkR2vHat+2/XcycuUY
++gn0oJMsXdKMdYV2ZZAMA3m3MSNjrXiDCYZohMr/+c8mmpJ5581LxedhpxfL86kS
+k5Nrp+gvU5LEYFiwzAJRGFuFjWJZY7attN6a+yb3ACfAXVU3dJnJUH/jWS5E4ywl
+7uxMMne0nxrpS10gxdr9HIcWxkPo1LsmmkVwXqkLN1PiRnsn/eBG8om3zEK2yygm
+btmlyTrIQRNg91CMFa6ybRoVGld45pIq2WWQgj9sAq+uEjonljYE1x2igGOpm/Hl
+urR8FLBOybEfdF849lHqm/osohHUqS0nGkWxr7JOcQ3AWEbWaQbLU8uz/mtBzUF+
+fUwPfHJ5elnNXkoOrJupmHN5fLT0zLm4BwyydFy4x2+IoZCn9Kr5v2c69BoVYh63
+n749sSmvZ6ES8lgQGVMDMBu4Gon2nL2XA46jCfMdiyHxtN/kHNGfZQIG6lzWE7OE
+76KlXIx3KadowGuuQNKotOrN8I1LOJwZmhsoVLiJkO/KdYE+HvJkJMcYr07/R54H
+9jVlpNMKVv/1F2Rs76giJUmTtt8AF9pYfl3uxRuw0dFfIRDH+fO6AgonB8Xx1sfT
+4PsJYGw=
+-----END CERTIFICATE-----
+-----BEGIN CERTIFICATE-----
+MIIBtjCCAVugAwIBAgITBmyf1XSXNmY/Owua2eiedgPySjAKBggqhkjOPQQDAjA5
+MQswCQYDVQQGEwJVUzEPMA0GA1UEChMGQW1hem9uMRkwFwYDVQQDExBBbWF6b24g
+Um9vdCBDQSAzMB4XDTE1MDUyNjAwMDAwMFoXDTQwMDUyNjAwMDAwMFowOTELMAkG
+A1UEBhMCVVMxDzANBgNVBAoTBkFtYXpvbjEZMBcGA1UEAxMQQW1hem9uIFJvb3Qg
+Q0EgMzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABCmXp8ZBf8ANm+gBG1bG8lKl
+ui2yEujSLtf6ycXYqm0fc4E7O5hrOXwzpcVOho6AF2hiRVd9RFgdszflZwjrZt6j
+QjBAMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBSr
+ttvXBp43rDCGB5Fwx5zEGbF4wDAKBggqhkjOPQQDAgNJADBGAiEA4IWSoxe3jfkr
+BqWTrBqYaGFy+uGh0PsceGCmQ5nFuMQCIQCcAu/xlJyzlvnrxir4tiz+OpAUFteM
+YyRIHN8wfdVoOw==
+-----END CERTIFICATE-----
+-----BEGIN CERTIFICATE-----
+MIIB8jCCAXigAwIBAgITBmyf18G7EEwpQ+Vxe3ssyBrBDjAKBggqhkjOPQQDAzA5
+MQswCQYDVQQGEwJVUzEPMA0GA1UEChMGQW1hem9uMRkwFwYDVQQDExBBbWF6b24g
+Um9vdCBDQSA0MB4XDTE1MDUyNjAwMDAwMFoXDTQwMDUyNjAwMDAwMFowOTELMAkG
+A1UEBhMCVVMxDzANBgNVBAoTBkFtYXpvbjEZMBcGA1UEAxMQQW1hem9uIFJvb3Qg
+Q0EgNDB2MBAGByqGSM49AgEGBSuBBAAiA2IABNKrijdPo1MN/sGKe0uoe0ZLY7Bi
+9i0b2whxIdIA6GO9mif78DluXeo9pcmBqqNbIJhFXRbb/egQbeOc4OO9X4Ri83Bk
+M6DLJC9wuoihKqB1+IGuYgbEgds5bimwHvouXKNCMEAwDwYDVR0TAQH/BAUwAwEB
+/zAOBgNVHQ8BAf8EBAMCAYYwHQYDVR0OBBYEFNPsxzplbszh2naaVvuc84ZtV+WB
+MAoGCCqGSM49BAMDA2gAMGUCMDqLIfG9fhGt0O9Yli/W651+kI0rz2ZVwyzjKKlw
+CkcO8DdZEv8tmZQoTipPNU0zWgIxAOp1AE47xDqUEpHJWEadIRNyp4iciuRMStuW
+1KyLa2tJElMzrdfkviT8tQp21KW8EA==
+-----END CERTIFICATE-----
+-----BEGIN CERTIFICATE-----
+MIID7zCCAtegAwIBAgIBADANBgkqhkiG9w0BAQsFADCBmDELMAkGA1UEBhMCVVMx
+EDAOBgNVBAgTB0FyaXpvbmExEzARBgNVBAcTClNjb3R0c2RhbGUxJTAjBgNVBAoT
+HFN0YXJmaWVsZCBUZWNobm9sb2dpZXMsIEluYy4xOzA5BgNVBAMTMlN0YXJmaWVs
+ZCBTZXJ2aWNlcyBSb290IENlcnRpZmljYXRlIEF1dGhvcml0eSAtIEcyMB4XDTA5
+MDkwMTAwMDAwMFoXDTM3MTIzMTIzNTk1OVowgZgxCzAJBgNVBAYTAlVTMRAwDgYD
+VQQIEwdBcml6b25hMRMwEQYDVQQHEwpTY290dHNkYWxlMSUwIwYDVQQKExxTdGFy
+ZmllbGQgVGVjaG5vbG9naWVzLCBJbmMuMTswOQYDVQQDEzJTdGFyZmllbGQgU2Vy
+dmljZXMgUm9vdCBDZXJ0aWZpY2F0ZSBBdXRob3JpdHkgLSBHMjCCASIwDQYJKoZI
+hvcNAQEBBQADggEPADCCAQoCggEBANUMOsQq+U7i9b4Zl1+OiFOxHz/Lz58gE20p
+OsgPfTz3a3Y4Y9k2YKibXlwAgLIvWX/2h/klQ4bnaRtSmpDhcePYLQ1Ob/bISdm2
+8xpWriu2dBTrz/sm4xq6HZYuajtYlIlHVv8loJNwU4PahHQUw2eeBGg6345AWh1K
+Ts9DkTvnVtYAcMtS7nt9rjrnvDH5RfbCYM8TWQIrgMw0R9+53pBlbQLPLJGmpufe
+hRhJfGZOozptqbXuNC66DQO4M99H67FrjSXZm86B0UVGMpZwh94CDklDhbZsc7tk
+6mFBrMnUVN+HL8cisibMn1lUaJ/8viovxFUcdUBgF4UCVTmLfwUCAwEAAaNCMEAw
+DwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwHQYDVR0OBBYEFJxfAN+q
+AdcwKziIorhtSpzyEZGDMA0GCSqGSIb3DQEBCwUAA4IBAQBLNqaEd2ndOxmfZyMI
+bw5hyf2E3F/YNoHN2BtBLZ9g3ccaaNnRbobhiCPPE95Dz+I0swSdHynVv/heyNXB
+ve6SbzJ08pGCL72CQnqtKrcgfU28elUSwhXqvfdqlS5sdJ/PHLTyxQGjhdByPq1z
+qwubdQxtRbeOlKyWN7Wg0I8VRw7j6IPdj/3vQQF3zCepYoUz8jcI73HPdwbeyBkd
+iEDPfUYd/x7H4c7/I9vG+o1VTqkC50cRRj70/b17KSa7qWFiNyi2LSr2EIZkyXCn
+0q23KXB56jzaYyWf/Wi3MOxw+3WKt21gZ7IeyLnp2KhvAotnDU0mV3HaIPzBSlCN
+sSi6
+-----END CERTIFICATE-----
+"""
         private val BLOCKED_HOST_EXACT = "home.arpa fritz.box router.asus.com tplinkwifi.net speedport.ip 42foo.com smackaho.st ratchetlocal.com gateway.2wire.net fritz.repeater easy.box kabel.box fritz.nas o2.box extender.linksys.com setup.ampedwireless.com my.keenetic.net mabbox.bytel.fr vodafone.station hi.link connect.box alice.box repeater.asus.com ntt.setup belkin.range mijnmodem.kpn luyou.360.cn router.synology.com pocket.wifi vodafone.connect zyxel.box dishy.starlink.com my.meraki.com unleashed.ruckuswireless.com instant.arubanetworks.com pi.hole jiofiber.local.html jiofi.local.html homerouter.cpe".split(" ")
         private val BLOCKED_HOST_SUFFIX = "fritz.box router.asus.com tplinkwifi.net routerlogin.net routerlogin.com freebox.fr asusrouter.com miwifi.com tplinkmodem.net localtest.me lvh.me vcap.me traefik.me local.gd fuf.me localhost.direct localho.st point2this.com attlocal.net tplinkrepeater.net localtls.dev mwlogin.net tendawifi.com linksyssmartwifi.com melogin.cn myfiosgateway.com tplinklogin.net tplinkextender.net tplinkplc.net mynetworksettings.com orbilogin.com mywifiext.net mywifiext.com tplogin.cn falogin.cn hiwifi.com tplinkdeco.net orbilogin.net netgearlogin.com netgearlogin.net dlinkrouter.com itotolink.net netis.cc aterm.me cudy.net cudyre.net zyxelwifi.com att.local.net myfritz.net asuscomm.com quickconnect.to tplinkdns.com mynetgear.com dlinkddns.com duckdns.org no-ip.com no-ip.org ddns.net dyndns.org dynu.com dynv6.net hopto.org zapto.org sytes.net dynalias.com freemyip.com changeip.com afraid.org ngrok.io ngrok.app ngrok-free.app trycloudflare.com loca.lt serveo.net localhost.run myqnapcloud.com myasustor.com buffalonas.com .ts.net pagekite.me localtunnel.me synology.me ui.nabu.casa glddns.com cfargotunnel.com plex.direct sn.mynetname.net myds.me diskstation.me keenetic.link keenetic.pro drayddns.com noip.com myftp.org servehttp.com myvnc.com webhop.me serveminecraft.net bounceme.net redirectme.net viewdns.net pinggy.link localxpose.io lhr.life devtunnels.ms serveousercontent.com bore.pub tunnelto.dev sharedwithexpose.com loclx.io zrok.io tunnelmole.net portmap.io portmap.host localcan.dev trylocalcan.com loophole.site tnas.link tnas2.link netbird.cloud ddnsfree.com ddnsgeek.com freeddns.org kozow.com mywire.org webredirect.org no-ip.biz no-ip.info no-ip.net dyndns-home.com dyndns-at-home.com dyndns-office.com dyndns-remote.com dyndns-server.com wdmycloud.com mycloud.com nabu.casa servegame.com serveftp.com gotdns.com homeip.net homelinux.com homelinux.net homelinux.org dnsalias.com dnsalias.net dnsalias.org dyndns.biz dyndns.info dyndns.tv dyndns.ws mooo.com chickenkiller.com crabdance.com ignorelist.com twilightparadox.com homeftp.net homeftp.org homedns.org ath.cx mine.nu podzone.net podzone.org selfip.com selfip.net selfip.org servebbs.com servebbs.net servebbs.org servegame.org serveftp.org no-ip.ca myftp.biz dscloud.me dscloud.biz dscloud.mobi familyds.com familyds.net familyds.org dsmycloud.com dtdns.net dnsdynamic.org changeip.net changeip.org ipv64.net ddnss.de servebeer.com serveblog.net servemp3.com dyn-o-saur.com kicks-ass.net is-a-geek.com webhop.biz 3322.org oicp.net vicp.cc cpolar.io ezconnect.to spdns.de dynaccess.com dnsdojo.com strangled.net .us.to i234.me mycloudnas.com noip.me gotdns.org webhop.net readycloud.netgear.com homeunix.com homeunix.net homeunix.org hobby-site.com hobby-site.org is-a-chef.com is-a-geek.net is-a-geek.org is-a-guru.com is-a-knight.org is-a-linux-user.org is-a-musician.com is-a-nurse.com is-a-painter.com is-a-player.com is-a-rockstar.com is-a-student.com is-a-teacher.com is-a-techie.com natappfree.cc natapp.cc cpolar.cn cpolar.top telebit.io inlets.dev dyndns-at-work.com dyndns-blog.com dyndns-free.com dyndns-mail.com dyndns-pics.com dyndns-web.com dyndns-wiki.com endofinternet.com endofinternet.net endofinternet.org game-host.org getmyip.com cable-modem.org dynalias.net dynalias.org ngrok.dev socketxp.com publicvm.com rbndr.us rebind.network forwardhq.com ddnss.eu ddnss.org ddnss.at ddnss.nl ddnss.be ddnss.fr ddnss.pl ddnss.dk ddnss.lu ddnss.li myddnss.de ddnss24.de dyndns1.de home-webserver.de myhome-server.de dyn-ip24.de dynip24.eu dyn-ip24.eu dynu.net playit.gg playit.plus joinmc.link tunnl.gg pyjam.as xip.io dyndns.com dyndns.net jumpingcrab.com giize.com gleeze.com srv.us dsmynas.com dsmynas.net dsmynas.org dsweb.me dshost.me keenetic.name rt3.io yoics.net at-band-camp.net barrel-of-knowledge.info better-than.tv blogdns.com blogdns.net blogdns.org blogsite.org boldlygoingnowhere.org broke-it.net buyshouses.net does-it.net doesntexist.com doesntexist.org dontexist.com dontexist.net dontexist.org doomdns.org dvrdns.org dyndns-ip.com dyndns-work.com endoftheinternet.org est-a-la-maison.com est-le-patron.com est-mon-blogueur.com for-better.biz for-more.biz for-our.info for-some.biz ftpaccess.cc game-server.cc gets-it.net groks-the.info groks-this.info ham-radio-op.net here-for-more.info iamallama.com accesscam.org camdvr.org casacam.net linkpc.net myddns.me gotdns.ch packetriot.net is-a-bruinsfan.org is-a-bulls-fan.com is-a-caterer.com is-a-celticsfan.org is-a-designer.com is-a-doctor.com is-a-financialadvisor.com is-a-hunter.com is-a-landscaper.com is-a-lawyer.com is-a-nascarfan.com is-a-patsfan.org is-a-personaltrainer.com is-a-photographer.com is-a-republican.com is-a-socialist.com is-a-soxfan.org is-a-therapist.com merseine.nu shacknet.nu thruhere.net worse-than.tv app.github.dev gitpod.io replit.dev dns.army dns.navy v6.army v6.navy v6.rocks barrell-of-knowledge.info cechire.com dnsdojo.net dnsdojo.org for-the.biz forgot.her.name forgot.his.name from-me.org fuettertdasnetz.de in-the-band.net is-a-anarchist.com is-a-blogger.com is-a-bookkeeper.com is-a-candidate.org is-a-chef.net is-a-chef.org is-a-conservative.com is-a-cpa.com is-a-cubicle-slave.com is-a-democrat.com is-a-green.com is-a-hard-worker.com is-a-liberal.com is-a-libertarian.com is-a-llama.com is-an-accountant.com is-an-actor.com is-an-actress.com is-an-anarchist.com is-an-artist.com is-an-engineer.com is-an-entertainer.com is-by.us is-certified.com is-found.org is-gone.com is-into-anime.com is-into-cars.com is-into-cartoons.com is-into-games.com is-leet.com is-lost.org is-not-certified.com is-saved.org is-slick.com is-uberleet.com is-very-bad.org is-very-evil.org is-very-good.org is-very-nice.org is-very-sweet.org is-with-theband.com isa-geek.com isa-geek.net isa-geek.org isa-hockeynut.com issmarterthanyou.com isteingeek.de istmein.de kicks-ass.org knowsitall.info land-4-sale.us lebtimnetz.de leitungsen.de likes-pie.com likescandy.com merseine.com merseine.org misconfused.org mypets.ws myphotos.cc neat-url.com office-on-the.net on-the-web.tv readmyblog.org remotecam.nu saves-the-whales.com scrapper-site.net scrapping.cc selfip.biz selfip.info sells-for-less.com sells-for-u.com sells-it.net sellsyourhome.org serveftp.net shacknet.biz shacknet.us shaqnet.nu simple-url.com space-to-rent.com stuff-4-sale.org stuff-4-sale.us teaches-yoga.com traeumtgerade.de webhop.info webhop.org writesthisblog.com from-ak.com from-al.com from-ar.com from-ca.com from-ct.com from-dc.com from-de.com from-fl.com from-ga.com from-hi.com from-ia.com from-id.com from-il.com from-in.com from-ks.com from-ky.com from-ma.com from-md.com from-mi.com from-mn.com from-mo.com from-ms.com from-mt.com from-nc.com from-nd.com from-ne.com from-nh.com from-nj.com from-nm.com from-nv.com from-oh.com from-ok.com from-on.com from-pa.com from-pr.com from-ri.com from-sc.com from-sd.com from-tn.com from-tx.com from-ut.com from-va.com from-vt.com from-wa.com from-wi.com from-wv.com from-wy.com from-az.net from-co.net from-la.net from-ny.net dedyn.io spdyn.de gnway.cc vicp.net oicp.vip f3322.net natfrp.cloud localto.net ngrok-free.dev ui.direct ddns.me ddns.info ddns.name ddns.us ddnslive.com ddnsking.com ddnsguru.com ddns-dvr.com angelcamddns.com now-dns.com ydns.io nsupdate.info duiadns.net gl-inet.com diskstation.eu diskstation.org dnshome.de dnsdynamic.net dynamicdns.co.uk dynamicdns.biz dhs.org dhis.org tzo.com dyns.net dipdns.net amcrestddns.com myfoscam.org foscam.org dyn.ee dynserv.com dynserv.net dynserv.org dyndns.dk kyed.com lir.dk yaboo.dk dns2go.com idleplay.net darktech.org etowns.com user32.com tftpd.net ddns.nu goip.de dy.fi dynvpn.de selfhost.eu fixip.org ipfix.it able.or.kr ddo.jp dnsever.com dyndns.it dyndnss.net dynsip.org 3322.net 8866.net xicp.net oray.com 123nat.com all123.net iok.la cjb.net cable.nu optus.nu evangelion.nu dynamic-site.net dnsd.be dnsexit.com desec.io ddns.me.uk ddns.mobi ddns.ms ddnssec.de dhcp.biz dns-dynamic.net dnsdyn.net dnset.com dnsfor.me dnshome.icu dnsname.org dnsomatic.com dnsup.net doomdns.com dynip.dev phone-home.org tuns.sh repl.co replit.app 001www.com 0rg.us 0x.no 100mountain.com 10dv.com 10x.es 120v.ac 1337.cx 16-b.it 1cooldns.com 1dumb.com 24-7.ro 25u.com 2fine.de 2mydns.net 2p.fm 2waky.com 32-b.it 360digit.com 3-a.net 3dxtras.com 3n.cc 3trust.com 3utilities.com 404.mn 4dq.com 4khdcamera.com 4mydomain.com 4pu.com 4twenty.us 64-b.it 688.org 69.mu ddnsapp.com ddns.com.br ddns.com.co ddns.winco.com.br de-a.org dearabba.org death-by-monkeys.com demosoftonline.com demoteam.ch dh3.com digikabel.hu digitalgroupe.com dip.jp ditchyourip.com divx.se diyplans.org dmtr.ru dnet.hu dnmcoffman.com dns04.com dns05.com dns1.us dns2.us dnsabr.com dns-auth.com dns-auth.net dns-cloud.net dns-dns.com dnsfailover.net dnsiskinky.com d-n-s.name dnsnet.info dnsnew.org d-n-s.org.uk dnspod.cn dnsrd.com dns-report.com dns-stuff.com dyn-access.biz dynamai.com dynamicdns.co dynamicdns.com zonomi.com darsite.com dns4biz.de dnsmadeeasy.com dnspark.com dtdns.com dynaccess.de dynamip.com dyn.ro dyndsl.com dynip.com dyns.cx dynup.net homepc.org hldns.com minidns.net myserver.org nettica.com ods.org planetdns.net prout.be sitelutions.com staticcling.org whyi.org xname.org widge.net worldwidedns.net activedns.co.za dyndnsservices.com zerigo.com yi.org thatip.com system-ns.com nubem.com nicolas.cx dynfree.com dyndns.berlin dynamicdomain.net hn.org dumb1.com wikababa.com dynamic-dns.net servequake.com tzo.net tzo.org tzo.cc freelancedeveloper.com ohflip.com microtech.co.gg easydns4u.com weedns.com b0b.org zoneedit.com easydns.com .uk.to anondns.net authorizeddns.net authorizeddns.org authorizeddns.us avandns.com boxathome.net changeip.biz changeip.co.uk changeip.me changeip.name changeip.us cleansite.biz cleansite.info cleansite.us clienturl.net cloudns.asia cloudns.be cloudns.cc cloudns.ch cloudns.cl cloudns.in cloudns.info cloudns.net cloudns.org codns.com con-ip.com dnyp.com dropfiles.net duia.eu duia.ro duia.us dvrcam.info dvr-ddns.com dyn-access.info dyn-access.net dyn-access.org dynamicdns.me.uk dynamicdns.org.uk dynamic-dns.us dynamic.domains dynamic-m.com dynamisches-dns.de dynathome.net dyn.ch dyndns.icu dyndns.ip.org dyndns.pro dyndns.za.org dynect.net dynet.com dynip.org dyn.mk dynns.com dyns.be dynssl.com dynuddns.com dynuddns.net dynu.systems dynv4.net dynv6.com dyn-vpn.de dyyndns.net easydns.info easydns.net easydns.org entrydns.net entrydns.org expired-dns.com ez-ip.net fagdns.com feste-ip.net freeddns.com freeddns.uk freeddns.us freedynamicdns.net freedynamicdns.org freetcp.com freshdns.com gslb.me h0stname.net hldns.ru home.kg homelinuxserver.org homenode.ca homepc.it homesecuritymac.com homesecuritypc.com hopto.me host2go.net https443.net https443.org ieserver.net ip-ddns.com ip-dynamic.com ipupdater.com isageek.net it.cx ivc.cc ix.tc iz.rs lflink.com lflinkup.com lflinkup.net lflinkup.org loginto.me loseyourip.com metadns.cx mooo.info myddns.com myddns.rocks mydns.bz mydns.jp myftp.info myftp.name myiphost.com myip.org mynetav.com mynetav.net mynetav.org myonlineportal.com myonlineportal.net mypcanywhere.org mysecuritycamera.com mysecuritycamera.net mysecuritycamera.org .my.to my-vigor.de my-wan.de mywww.biz nat-ddns.com netcraze.pro no-ip.co.uk noipdns.com noipdns.net no-ip.fr noipfreedns.com noip.net noip.pl noiptos.com noip.us nowddns.com now-dns.net now-dns.org now-dns.top now.im ns01.biz ns01.info ns01.us ns02.biz ns02.info ns02.us ns1.name ns2.name ns3.name nufszone.com nx.tc ocry.com oemdns.com onedumb.com onmypc.biz onmypc.info onmypc.net onmypc.org onmypc.us onthewifi.com ooguy.com opior.com otzo.com ownip.net packeting.eu php-dev.net planetdns.ca pointto.us port0.org port25.biz portfwd.com portrelay.com privatedns.com privatedns.org proxydns.com punked.us .qc.to quicksytes.com raspberryip.com resolve.bar .ro.lt .ron.si .root.sx routemehome.com .rr.nu .rum.si scay.net seahorsenet.com securityexploits.com securitytactics.com semelcgmf.com sendsmtp.com sequoiapartners.com serendipityshores.com servecounterstrike.com serveexchange.com servehalflife.com serveirc.com servep2p.com servepics.com servernux.com serverpit.com serverthuis.com servesarcasm.com serveuser.com serveusers.com servehumour.com sexidude.com sexmistrz.pl sexxxy.biz shadir.com sharkltd.com sheepindonesia.org shekinahphotography.com shitcunt.info shogun.ca showmyhomes.com silksky.com simplecharity.com sixth.biz slasdot.com sline.net slyip.net smelly.cc socialadhesion.com softether.net solfa.org solidmation.com sonnish.com spacetechnology.net spectrumnet.bg spelar.se spottt.com spr.io sqlconcepts.com squirly.info srvdns.de ssitech.bg ssl443.org ssmailer.com star.is stemmetje.com stes.fi stfu-kthx.net stocktester.ru stoupin.ru strato.com stroyexpert.org stufftoread.com stughead.com stuns.org sumibi.org sundby.com surak.kz surfnet.ca syno-ds.de synology-diskstation.de synology-ds.de synoserver.com syntereo.com sysadminetworks.com tallison.com tamaragibson.com tantrum.org tcp4.me tdkare.ru techproddns.com tedfullwood.com tekkennetwork.com teleconomiser.com texasdollies.com thaieasydns.com thddns.net theblacklist.org the-button.com thehomeserver.net themcmillans.org thenest.org thenme.net thesemmels.com theworkpc.com thingsnewandused.com tinyrealm.com tobuy.us toh.info t-online.hu topdns.com toshibanetcam.com toythieves.com trickip.net trickip.org trieditmyself.com tru.io truthvid.com tscng.org tth.cl tunnelbroker.net tvlinux.com twodns.de twsuser.com".split(" ")
         private val BLOCKED_HOST_PREFIX = "192.168. 10. 127.".split(" ")
@@ -327,9 +470,9 @@ class MovieBoxProvider : MainAPI() {
 
                 val response = try {
                     if (method == "POST") {
-                        app.post(url, headers = headers, allowRedirects = false, requestBody = (body ?: "").toRequestBody(contentType.toMediaType()))
+                        http.post(url, headers = headers, allowRedirects = false, requestBody = (body ?: "").toRequestBody(contentType.toMediaType()))
                     } else {
-                        app.get(url, headers = headers, allowRedirects = false)
+                        http.get(url, headers = headers, allowRedirects = false)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -514,7 +657,7 @@ class MovieBoxProvider : MainAPI() {
         val q = "subjectId=${Uri.encode(sid)}&se=$se&ep=$ep&detailPath=${Uri.encode(detailPath)}" +
             "&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
         val response = try {
-            app.get("$WEB_HOST/wefeed-h5api-bff/subject/play?$q", allowRedirects = false, headers = mapOf(
+            http.get("$WEB_HOST/wefeed-h5api-bff/subject/play?$q", allowRedirects = false, headers = mapOf(
                 "User-Agent" to "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36",
                 "Origin" to WEB_HOST,
                 "Referer" to "$WEB_HOST/movies/${Uri.encode(detailPath)}?id=${Uri.encode(sid)}&type=/movie/detail&detailSe=&detailEp=&lang=en",
@@ -660,7 +803,7 @@ class MovieBoxProvider : MainAPI() {
 
     /** H5 web recommendations, unsigned. Non-fatal: empty list on any failure. */
     private suspend fun fetchRecommendations(id: String): List<SearchResponse> = try {
-        val resp = app.get(
+        val resp = http.get(
             "https://h5-api.aoneroom.com/wefeed-h5api-bff/subject/recommend?subjectId=${Uri.encode(id)}",
             headers = mapOf("User-Agent" to "Mozilla/5.0"),
             allowRedirects = false,
