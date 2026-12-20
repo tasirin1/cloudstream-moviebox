@@ -487,37 +487,6 @@ def main():
     if not bearer:
         print("WARN: no guest token from bootstrap; provider continues tokenless")
 
-    # Genre/keyword home rows must not silently go empty or irrelevant.
-    # Non-fatal per category: a 403/soft-ban here must not mask the core
-    # checks below; failures are collected and reported together.
-    _cat_bad = []
-    for _genre in ("Horror", "Action", "Comedy", "Romance", "Thriller", "Sci-Fi", "Crime", "Fantasy"):
-        try:
-            _d = data_of(request("/wefeed-mobile-bff/subject-api/list", "POST", json.dumps(
-                {"page": 1, "perPage": 20, "channelId": "1", "classify": "All", "country": "All",
-                 "year": "All", "genre": _genre, "sort": "Latest"}, separators=(",", ":"))))
-            _subs = subjects_of(_d)
-            if not _subs:
-                _cat_bad.append(f"genre {_genre} empty")
-            elif not any(_genre.lower() in java_str(x.get("genre")).lower() for x in _subs):
-                _cat_bad.append(f"genre {_genre} irrelevant (genre param ignored?)")
-        except SystemExit as e:
-            if "deadline" in str(e):
-                raise
-            _cat_bad.append(f"genre {_genre}: {e}")
-    for _kw in ("Marvel", "DC", "Disney", "Pixar"):
-        try:
-            _d = data_of(request("/wefeed-mobile-bff/subject-api/search/v2", "POST",
-                json.dumps({"keyword": _kw, "page": 1, "perPage": 20}, separators=(",", ":"))))
-            if not subjects_of(_d):
-                _cat_bad.append(f"keyword {_kw} empty")
-        except SystemExit as e:
-            if "deadline" in str(e):
-                raise
-            _cat_bad.append(f"keyword {_kw}: {e}")
-    if _cat_bad:
-        print("WARN category rows: " + "; ".join(_cat_bad))
-
     # Find a series that actually has dub labels; try several candidates.
     sid = det = dubs = None
     for kw in ("squid game", "stranger things", "money heist", "wednesday"):
@@ -715,6 +684,38 @@ def main():
                                     + take16(ktrim(_s(i.get("countryName"))), 20000).lower().replace(".", "")
                                     + " " + take16(ktrim(_s(i.get("genre"))), 20000).lower()).lower())]
     check(usable, f"recommend movieItems has no usable id/name rows ({len(items)} items)")
+
+    # Genre/keyword home rows must not silently go empty or irrelevant.
+    # Non-fatal per category: a 403/soft-ban here must not mask the core
+    # checks below; failures are collected and reported together.
+    _cat_bad = []
+    for _genre in ("Horror", "Action", "Comedy", "Romance", "Thriller", "Sci-Fi", "Crime", "Fantasy"):
+        try:
+            _d = data_of(request("/wefeed-mobile-bff/subject-api/list", "POST", json.dumps(
+                {"page": 1, "perPage": 20, "channelId": "1", "classify": "All", "country": "All",
+                 "year": "All", "genre": _genre, "sort": "Latest"}, separators=(",", ":"))))
+            _subs = subjects_of(_d)
+            if not _subs:
+                _cat_bad.append(f"genre {_genre} empty")
+            elif sum(1 for x in _subs if _genre.lower() in java_str(x.get("genre")).lower()
+                     or (_genre == "Sci-Fi" and "science fiction" in java_str(x.get("genre")).lower())) * 2 < len(_subs):
+                _cat_bad.append(f"genre {_genre} irrelevant (genre param ignored?)")
+        except SystemExit as e:
+            if "deadline" in str(e):
+                raise
+            _cat_bad.append(f"genre {_genre}: {e}")
+    for _kw in ("Marvel", "DC", "Disney", "Pixar"):
+        try:
+            _d = data_of(request("/wefeed-mobile-bff/subject-api/search/v2", "POST",
+                json.dumps({"keyword": _kw, "page": 1, "perPage": 20}, separators=(",", ":"))))
+            if not subjects_of(_d):
+                _cat_bad.append(f"keyword {_kw} empty")
+        except SystemExit as e:
+            if "deadline" in str(e):
+                raise
+            _cat_bad.append(f"keyword {_kw}: {e}")
+    check(not _cat_bad, "category rows: " + "; ".join(_cat_bad))
+
 
     print(f"OK series={str(sid)[:20]} dubs={len(dubs)} epRows={len(valid)}/{len(rows)} recs={len(usable)}/{len(items)}")
 

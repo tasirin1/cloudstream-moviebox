@@ -62,6 +62,18 @@ class MovieBoxProvider : MainAPI() {
         private val BLOCKED_HOST_EXACT_SET = BLOCKED_HOST_EXACT.toHashSet()
         private val BLOCKED_HOST_SUFFIX_SET = BLOCKED_HOST_SUFFIX.filter { !it.startsWith(".") }.toHashSet()
         private val BLOCKED_HOST_DOTTED = BLOCKED_HOST_SUFFIX.filter { it.startsWith(".") }
+        private val BLOCKED_TLD_SUFFIX = listOf(".local", ".localdomain", ".private", ".router", ".home.arpa", ".internal", ".onion", ".invalid", ".test", ".example", ".lan", ".home", ".corp", ".intranet", ".alt")
+        private val westernCountries = setOf(
+            "united states", "usa", "united kingdom", "uk", "canada", "australia", "new zealand",
+            "france", "germany", "spain", "italy", "ireland", "sweden", "norway", "denmark", "netherlands", "belgium", "austria", "switzerland", "poland", "portugal", "finland", "greece", "czech", "romania", "hungary", "iceland", "russia", "ukraine",
+            "england", "scotland", "wales", "great britain", "britain", "america", "us", "czechia", "holland", "luxembourg", "croatia", "bulgaria", "slovakia", "slovenia", "estonia", "latvia", "lithuania", "malta", "cyprus"
+        )
+
+        private val westernRegexes = westernCountries.map { Regex("\\b" + Regex.escape(it) + "\\b") }
+        private val yearRegex = Regex("(?<!\\d)(18|19|20)\\d{2}(?!\\d)")
+        private val indiaRegex = Regex(
+            "(?<![a-z0-9])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|nepalese|sri[ _-]?lanka|sri[ _-]?lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati|bengali|urdu|sinhala)(?![a-z0-9])"
+        )
         @Volatile private var lastGoodHost = 0
         private val QUALITY_DIM = Regex("\\s*[xX×*]\\s*")
         private val QUALITY_UHD = Regex("^(?:uhd|4k)([2-9]\\d{2}|\\d{4})")
@@ -207,9 +219,6 @@ class MovieBoxProvider : MainAPI() {
 
     private fun md5Hex(input: ByteArray): String =
         MessageDigest.getInstance("MD5").digest(input).joinToString("") { "%02x".format(Locale.ROOT, it) }
-
-    private fun base64Bytes(value: String): ByteArray =
-        Base64.decode(value, Base64.DEFAULT)
 
     private fun xClientToken(ts: Long): String =
         "$ts," + md5Hex(ts.toString().reversed().toByteArray(Charsets.UTF_8))
@@ -584,18 +593,6 @@ class MovieBoxProvider : MainAPI() {
 
     private fun JSONArray.objects(limit: Int = 10000): List<JSONObject> =
         (0 until minOf(length(), limit)).mapNotNull { optJSONObject(it) }
-
-    private val westernCountries = setOf(
-        "united states", "usa", "united kingdom", "uk", "canada", "australia", "new zealand",
-        "france", "germany", "spain", "italy", "ireland", "sweden", "norway", "denmark", "netherlands", "belgium", "austria", "switzerland", "poland", "portugal", "finland", "greece", "czech", "romania", "hungary", "iceland", "russia", "ukraine",
-        "england", "scotland", "wales", "great britain", "britain", "america", "us", "czechia", "holland", "luxembourg", "croatia", "bulgaria", "slovakia", "slovenia", "estonia", "latvia", "lithuania", "malta", "cyprus"
-    )
-
-    private val westernRegexes = westernCountries.map { Regex("\\b" + Regex.escape(it) + "\\b") }
-    private val yearRegex = Regex("\\b(18|19|20)\\d{2}\\b")
-    private val indiaRegex = Regex(
-        "(?<![a-z0-9])(india|indian|pakistan|pakistani|bangladesh|bangladeshi|nepal|nepali|nepalese|sri[ _-]?lanka|sri[ _-]?lankan|bollywood|hindi|tamil|telugu|malayalam|kannada|punjabi|bhojpuri|marathi|gujarati|bengali|urdu|sinhala)(?![a-z0-9])"
-    )
 
     private fun JSONObject.allowedContent(strictWestern: Boolean = false): Boolean {
         val title = optString("title").trim().take(2000).takeIf { !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty().ifBlank { optString("name").trim().take(2000).takeIf { !it.let { v -> v.equals("null", true) || v.equals("undefined", true) } }.orEmpty() }.trim()
@@ -1192,7 +1189,7 @@ class MovieBoxProvider : MainAPI() {
             generateSequence(hostLow.indexOf('.')) { i -> hostLow.indexOf('.', i + 1).takeIf { it >= 0 } }
                 .any { hostLow.substring(it + 1) in BLOCKED_HOST_SUFFIX_SET } ||
             BLOCKED_HOST_PREFIX.any { hostLow.startsWith(it) } ||
-            listOf(".local", ".localdomain", ".private", ".router", ".home.arpa", ".internal", ".onion", ".invalid", ".test", ".example", ".lan", ".home", ".corp", ".intranet", ".alt")
+            BLOCKED_TLD_SUFFIX
                 .any { hostLow.endsWith(it) }) return false
         val labels = host.split(".")
         if (labels.any { it.length > 63 }) return false
@@ -1254,7 +1251,7 @@ class MovieBoxProvider : MainAPI() {
             val play = dataOfOrNull("/wefeed-mobile-bff/subject-api/play-info?subjectId=${Uri.encode(sid)}&se=$se&ep=$ep") ?: return
             val streams = ((play.optJSONArray("streams")?.objects() ?: emptyList()) +
                 (play.optJSONObject("data")?.optJSONArray("streams")?.objects() ?: emptyList()))
-                .filter { isPlayableUrl(it.optString("url")) }.map { it to qualityOf(it.optString("resolutions")) }.sortedByDescending { it.second }.map { it.first }.distinctBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && !c.let { v -> v.equals("null", true) || v.equals("undefined", true) } && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }.take(2000).groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && !c.let { v -> v.equals("null", true) || v.equals("undefined", true) } && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
+                .filter { isPlayableUrl(it.optString("url")) }.map { it to qualityOf(it.optString("resolutions")) }.sortedByDescending { it.second }.map { it.first }.take(2000).groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && !c.let { v -> v.equals("null", true) || v.equals("undefined", true) } && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
                 .values.map { group ->
                     val best = group.maxBy { st ->
                         qualityOf(st.optString("resolutions"))
@@ -1390,7 +1387,7 @@ class MovieBoxProvider : MainAPI() {
         if (season > 0 && episode > 0 && detailPath.isNotBlank()) {
             var webCount = 0
             webPlay(id, season, episode, detailPath)?.optJSONArray("streams")?.objects()
-                ?.filter { isPlayableUrl(it.optString("url")) }?.map { it to qualityOf(it.optString("resolutions")) }?.sortedByDescending { it.second }?.map { it.first }?.distinctBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && !c.let { v -> v.equals("null", true) || v.equals("undefined", true) } && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }?.take(2000)?.groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && !c.let { v -> v.equals("null", true) || v.equals("undefined", true) } && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
+                ?.filter { isPlayableUrl(it.optString("url")) }?.map { it to qualityOf(it.optString("resolutions")) }?.sortedByDescending { it.second }?.map { it.first }?.take(2000)?.groupBy { listOf(it.optString("url"), it.optString("signCookie").takeIf { c -> c.isNotBlank() && !c.let { v -> v.equals("null", true) || v.equals("undefined", true) } && c.length <= 4096 && c.all { ch -> ch.code == 9 || ch.code in 32..126 } } ?: "") }
                 ?.values?.map { g -> g.maxBy { st -> qualityOf(st.optString("resolutions")) } }
                 ?.forEach { stream ->
                 if (webCount >= 30) return@forEach
@@ -1450,7 +1447,9 @@ class MovieBoxProvider : MainAPI() {
             var resPage = 1
             while (resPage <= 10 && list.size < 10000) {
                 val resData = dataOfOrNull("/wefeed-mobile-bff/subject-api/resource?subjectId=${Uri.encode(sid)}&se=$season&ep=$episode&page=$resPage") ?: break
-                list += resData.optJSONArray("list")?.objects().orEmpty().take(10000 - list.size)
+                val pageItems = resData.optJSONArray("list")?.objects().orEmpty()
+                if (pageItems.isEmpty()) break
+                list += pageItems.take(10000 - list.size)
                 if (resData.optJSONObject("pager")?.optBoolean("hasMore", false) != true) break
                 resPage++
             }
@@ -1507,15 +1506,14 @@ class MovieBoxProvider : MainAPI() {
         subtitleCallback(newSubtitleFile(lang, url))
     }
 
-    private fun linkTypeOf(url: String, infer: Boolean = false): ExtractorLinkType? {
+    private fun linkTypeOf(url: String): ExtractorLinkType? {
         // Path only, case-insensitive: query strings must not fake a type.
         val path = url.substringBefore("?").substringBefore("#").lowercase(Locale.ROOT)
         return when {
             path.endsWith(".mpd") -> ExtractorLinkType.DASH
             path.endsWith(".m3u8") -> ExtractorLinkType.M3U8
             path.endsWith(".mp4") || path.endsWith(".mkv") -> ExtractorLinkType.VIDEO
-            infer -> INFER_TYPE
-            else -> ExtractorLinkType.VIDEO
+            else -> INFER_TYPE
         }
     }
 
@@ -1523,7 +1521,7 @@ class MovieBoxProvider : MainAPI() {
         source = name,
         name = "$name ${if (quality in 1..4320) "${quality}p" else "auto"}$dub",
         url = url,
-        type = linkTypeOf(url, infer = true),
+        type = linkTypeOf(url),
     ) {
         // api6 CDN 429s with Referer; H5 series CDN requires movie-box.co Referer.
         this.quality = if (quality in 1..4320) quality else Qualities.Unknown.value
@@ -1534,7 +1532,7 @@ class MovieBoxProvider : MainAPI() {
         source = name,
         name = "$name stream ${if (quality in 1..4320) "${quality}p" else "auto"}$dub".trim(),
         url = url,
-        type = linkTypeOf(url, infer = true),
+        type = linkTypeOf(url),
     ) {
         this.quality = if (quality in 1..4320) quality else Qualities.Unknown.value
         if (signCookie.isNotBlank()) this.headers = mapOf("Cookie" to signCookie)

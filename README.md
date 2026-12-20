@@ -43,7 +43,7 @@ pinned by commit SHA; Dependabot proposes weekly updates.
 Local build (needs Android SDK with `ANDROID_HOME` set, JDK 17, Gradle 8.13):
 
 ```
-gradle make makePluginsJson
+gradle lint make makePluginsJson
 ```
 
 Changing a provider means bumping its `version` in
@@ -54,7 +54,7 @@ would never offer the update.
 Live sanity checks (hit the real API, random device identity per run):
 
 ```
-python3 check_movieboxhd.py          # schemas: dubs, episode titles, recommendations
+python3 check_movieboxhd.py          # schemas: categories, dubs, episode titles, recommendations
 python3 MovieBoxHD/selfcheck_links.py  # links are real media, not the bumper clip
 ```
 
