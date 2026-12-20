@@ -166,12 +166,16 @@ class MovieBoxProvider : MainAPI() {
         "list:2" to "Series",
         "ranking:4380734070238626200" to "K-Drama",
         "ranking:5283462032510044280" to "Indo Drama",
-        "ranking:8624142774394406504" to "C-Drama",
         "ranking:8617025562613270856" to "Anime",
         "ranking:5307082080063488480" to "Western",
-        "ranking:5243634416492162328" to "Thai-Drama",
-        "ranking:5692654647810388816" to "J-Drama",
-        "ranking:5166486432344441960" to "Malay Drama",
+        "genre:Horror" to "Horror",
+        "genre:Action" to "Action",
+        "genre:Comedy" to "Comedy",
+        "genre:Romance" to "Romance",
+        "genre:Thriller" to "Thriller",
+        "genre:Sci-Fi" to "Sci-Fi",
+        "genre:Crime" to "Crime",
+        "genre:Fantasy" to "Fantasy",
     )
 
     // ---------------------------------------------------------------- signing
@@ -660,6 +664,7 @@ class MovieBoxProvider : MainAPI() {
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val (kind, value) = request.data.split(":", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
         val onlyType = when {
+            kind == "genre" -> TvType.Movie
             kind == "list" && value.startsWith("1") -> TvType.Movie
             kind == "list" && value.startsWith("2") -> TvType.TvSeries
             else -> null
@@ -670,17 +675,17 @@ class MovieBoxProvider : MainAPI() {
                 dataOf("/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=$value&page=$page&perPage=20")
             )
             else -> {
-                val channelId = value.substringAfter("|", value).ifBlank { "1" }
+                val channelId = if (kind == "genre") "1" else value.substringAfter("|", value).ifBlank { "1" }
                 val body = JSONObject()
                     .put("page", page).put("perPage", 20)
                     .put("channelId", channelId)
                     .put("classify", "All").put("country", "All")
-                    .put("year", "All").put("genre", "All").put("sort", "Latest")
+                    .put("year", "All").put("genre", if (kind == "genre") value else "All").put("sort", "Latest")
                     .toString()
                 subjectsWithRaw(dataOf("/wefeed-mobile-bff/subject-api/list", "POST", body))
             }
         }
-        val sorted = if (kind == "list") raw.sortedByDescending { it.optString("releaseDate").trim().takeIf { d -> d.length >= 8 && d[0].isDigit() }?.split("-")?.joinToString("-") { p -> p.padStart(2, '0') } ?: "" } else raw
+        val sorted = if (kind == "list" || kind == "genre") raw.sortedByDescending { it.optString("releaseDate").trim().takeIf { d -> d.length >= 8 && d[0].isDigit() }?.split("-")?.joinToString("-") { p -> p.padStart(2, '0') } ?: "" } else raw
         val list = sorted.asSequence().mapNotNull { it.toSearchResponse(onlyType, filterContent = true, strictWestern = strictWestern) }
             .distinctBy { it.url }.take(200).toList()
 
