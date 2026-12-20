@@ -176,6 +176,10 @@ class MovieBoxHDProvider : MainAPI() {
         "genre:Sci-Fi" to "Sci-Fi",
         "genre:Crime" to "Crime",
         "genre:Fantasy" to "Fantasy",
+        "keyword:Marvel" to "Marvel",
+        "keyword:DC" to "DC",
+        "keyword:Disney" to "Disney",
+        "keyword:Pixar" to "Pixar",
     )
 
     // ---------------------------------------------------------------- signing
@@ -671,6 +675,12 @@ class MovieBoxHDProvider : MainAPI() {
         }
         val strictWestern = kind == "ranking" && value == "5307082080063488480"
         val (raw, rawCount) = when (kind) {
+            "keyword" -> subjectsWithRaw(
+                dataOf(
+                    "/wefeed-mobile-bff/subject-api/search/v2", "POST",
+                    JSONObject().put("page", page).put("perPage", 20).put("keyword", value).toString()
+                )
+            )
             "ranking" -> subjectsWithRaw(
                 dataOf("/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=$value&page=$page&perPage=20")
             )
