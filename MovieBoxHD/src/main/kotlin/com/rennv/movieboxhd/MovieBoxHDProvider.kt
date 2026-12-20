@@ -218,8 +218,13 @@ class MovieBoxHDProvider : MainAPI() {
 
     // ---------------------------------------------------------------- signing
 
-    private fun md5Hex(input: ByteArray): String =
-        MessageDigest.getInstance("MD5").digest(input).joinToString("") { "%02x".format(Locale.ROOT, it) }
+    private fun md5Hex(input: ByteArray, length: Int = input.size): String {
+        val digest = MessageDigest.getInstance("MD5").apply { update(input, 0, length) }.digest()
+        val hex = "0123456789abcdef"
+        val sb = StringBuilder(digest.size * 2)
+        for (b in digest) { sb.append(hex[(b.toInt() shr 4) and 0xf]); sb.append(hex[b.toInt() and 0xf]) }
+        return sb.toString()
+    }
 
     private fun xClientToken(ts: Long): String =
         "$ts," + md5Hex(ts.toString().reversed().toByteArray(Charsets.UTF_8))
@@ -244,7 +249,7 @@ class MovieBoxHDProvider : MainAPI() {
         ts: Long,
     ): String {
         val bytes = body?.toByteArray(Charsets.UTF_8)
-        val bodyHash = if (bytes != null) md5Hex(bytes.copyOfRange(0, minOf(bytes.size, 102400))) else ""
+        val bodyHash = if (bytes != null) md5Hex(bytes, minOf(bytes.size, 102400)) else ""
         val bodyLength = bytes?.size?.toString() ?: ""
         return listOf(
             method.uppercase(Locale.ROOT), accept, contentType, bodyLength,
@@ -462,9 +467,9 @@ class MovieBoxHDProvider : MainAPI() {
 
     private fun isJunkValue(v: Any?): Boolean = when (v) {
         null, JSONObject.NULL -> true
-        is JSONArray -> v.length() == 0 || (v.length() == 1 && isJunkValue(v.opt(0)))
+        is JSONArray -> v.length() == 0 || (v.length() <= 8 && (0 until v.length()).all { isJunkValue(v.opt(it)) })
         is JSONObject -> v.length() == 0 || (v.length() == 1 && (v.optString("url") == "" && v.has("url") || v.optString("subjectId") == "" && v.has("subjectId")))
-        else -> v.toString().trim().replace(" ", "") in listOf("", "{}", "[]", "0", "0000", "null", "undefined", "{\"url\":\"\"}")
+        else -> v.toString().trim().replace(" ", "") in listOf("", "{}", "[]", "0", "0000", "null", "undefined", "{\"url\":\"\"}", "[{}]", "[[{}]]", "[{\"subjectId\":\"\"}]")
     }
 
     private fun pickData(root: JSONObject): JSONObject? {
@@ -564,11 +569,9 @@ class MovieBoxHDProvider : MainAPI() {
         var maxField = 0; var fieldTotal = 0; var resultsTotal = 0
         fun addAll(arr: JSONArray?) {
             if (arr == null || out.size >= 5000) return
-            val _objCount = (0 until minOf(arr.length(), 10000)).count { arr.optJSONObject(it) != null }; maxField = maxOf(maxField, _objCount); fieldTotal += _objCount
-            for (o in arr.objects()) {
-                if (out.size >= 5000) break
-                out += o
-            }
+            val objs = arr.objects(5000 - out.size)
+            maxField = maxOf(maxField, objs.size); fieldTotal += objs.size
+            out += objs
         }
         addAll(node.optJSONArray("subjectList"))
         addAll(node.optJSONArray("subjects"))
@@ -654,7 +657,7 @@ class MovieBoxHDProvider : MainAPI() {
         val text = resp.body.stringCapped()
         if (!jsonDepthOk(text)) return emptyList()
         val seenRec = mutableSetOf<String>()
-        val recItems = pickData(JSONObject(text))?.optJSONArray("movieItems")?.objects().orEmpty()
+        val recItems = pickData(JSONObject(text))?.optJSONArray("movieItems")?.objects(2000).orEmpty()
         val recById = linkedMapOf<String, JSONObject>()
         for (item in recItems) {
             if (recById.size >= 500) break
@@ -662,7 +665,7 @@ class MovieBoxHDProvider : MainAPI() {
             val prev = recById[k]
             if (prev == null) recById[k] = item else {
                 listOf("name", "title", "countryName", "genre", "cover", "tag", "subjectType").forEach { f ->
-                    if ((prev.optString(f).isBlank() || prev.optString(f).trim() in listOf("0", "null", "{\"url\":\"\"}") || (f == "cover" && !validHttpUrl(prev.optString(f)) && !validHttpUrl(prev.optJSONObject(f)?.optString("url") ?: ""))) && item.optString(f).isNotBlank()) prev.put(f, item.opt(f))
+                    if ((isJunkValue(prev.opt(f)) || (f == "cover" && !validHttpUrl(prev.optString(f)) && !validHttpUrl(prev.optJSONObject(f)?.optString("url") ?: ""))) && !isJunkValue(item.opt(f))) prev.put(f, item.opt(f))
                 }
             }
         }
@@ -699,7 +702,8 @@ class MovieBoxHDProvider : MainAPI() {
 
     // ------------------------------------------------------------------ API
 
-    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+    override suspend fun getMainPage(pageIn: Int, request: MainPageRequest): HomePageResponse {
+        val page = pageIn.coerceIn(1, 1000)
         val (kind, value) = request.data.split(":", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
         val onlyType = when {
             kind == "genre" -> TvType.Movie
@@ -742,7 +746,8 @@ class MovieBoxHDProvider : MainAPI() {
         return newHomePageResponse(listOf(HomePageList(request.name, list)), hasNext = maxOf(raw.size, rawCount) >= 20)
     }
 
-    override suspend fun search(query: String, page: Int): SearchResponseList {
+    override suspend fun search(query: String, pageIn: Int): SearchResponseList {
+        val page = pageIn.coerceIn(1, 1000)
         val body = JSONObject()
             .put("page", page).put("perPage", 20).put("keyword", query)
             .toString()
@@ -817,7 +822,7 @@ class MovieBoxHDProvider : MainAPI() {
                 if (altDubs.objects().isNotEmpty()) {
                     val bySid = linkedMapOf<String, JSONObject>()
                     listOf(data.optJSONArray("dubs"), altDubs).forEach { arr ->
-                        arr?.objects()?.forEach { d ->
+                        arr?.objects(64)?.forEach { d ->
                             val ds = cleanId(d.optString("subjectId")) ?: return@forEach
                             val cur = bySid[ds]
                             bySid[ds] = if (cur == null) d else cur.apply {
@@ -1362,7 +1367,7 @@ class MovieBoxHDProvider : MainAPI() {
                         if (alt.optJSONArray("dubs")?.objects()?.isNotEmpty() == true) {
                             val bySid = linkedMapOf<String, JSONObject>()
                             listOf(cur, alt).forEach { src ->
-                                src.optJSONArray("dubs")?.objects()?.forEach { d ->
+                                src.optJSONArray("dubs")?.objects(64)?.forEach { d ->
                                     val ds = cleanId(d.optString("subjectId")) ?: return@forEach
                                     val old = bySid[ds]
                                     bySid[ds] = if (old == null) d else old.apply {

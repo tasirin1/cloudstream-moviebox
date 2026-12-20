@@ -694,8 +694,12 @@ def main():
                 {"page": 1, "perPage": 20, "channelId": "1", "classify": "All", "country": "All",
                  "year": "All", "genre": _genre, "sort": "Latest"}, separators=(",", ":"))))
             _subs = [x for x in subjects_of(_d)
-                     if ktrim(java_str(x.get("title")) or java_str(x.get("name")))
-                     and not (isinstance(x.get("subjectType"), (int, float)) and int(x["subjectType"]) in (2, 7))]
+                     if clean_id(x.get("subjectId"))
+                     and ktrim(java_str(x.get("title")) or java_str(x.get("name"))).lower() not in ("", "null", "undefined")
+                     and opt_int(x.get("subjectType"), 1) not in (2, 7)
+                     and "serie" not in java_str(x.get("subjectType")).lower()
+                     and java_str(x.get("subjectType")).strip().lower() not in ("tv", "tvseries", "tv_series", "tv series", "tv-show", "tv_show", "tv show")
+                     and not india.search((java_str(x.get("title")) + " " + java_str(x.get("countryName")) + " " + java_str(x.get("genre"))).lower())]
             if not _subs:
                 _cat_bad.append(f"genre {_genre} empty")
             elif sum(1 for x in _subs if _genre.lower() in java_str(x.get("genre")).lower()
@@ -710,7 +714,9 @@ def main():
             _d = data_of(request("/wefeed-mobile-bff/subject-api/search/v2", "POST",
                 json.dumps({"keyword": _kw, "page": 1, "perPage": 20}, separators=(",", ":"))))
             if not [x for x in subjects_of(_d)
-                    if ktrim(java_str(x.get("title")) or java_str(x.get("name")))]:
+                    if clean_id(x.get("subjectId"))
+                    and ktrim(java_str(x.get("title")) or java_str(x.get("name"))).lower() not in ("", "null", "undefined")
+                    and not india.search((java_str(x.get("title")) + " " + java_str(x.get("countryName")) + " " + java_str(x.get("genre"))).lower())]:
                 _cat_bad.append(f"keyword {_kw} empty")
         except SystemExit as e:
             if "deadline" in str(e):

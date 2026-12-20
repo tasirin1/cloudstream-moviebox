@@ -9,11 +9,12 @@ permissions:
 jobs:
   scripts:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Compile check scripts
-        run: python3 -W error -m py_compile check_movieboxhd.py MovieBoxHD/selfcheck_links.py
-      - name: Dependabot YAML has no tabs
-        run: "! grep -P '\t' .github/dependabot.yml"
+        run: python3 -W error -m py_compile check_*.py MovieBoxHD/*.py
+      - name: Dependabot YAML parses
+        run: ruby -ryaml -e 'YAML.load_file(".github/dependabot.yml")'

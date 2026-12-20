@@ -15,6 +15,7 @@ on:
       - 'check_*.py'
       - 'MovieBoxHD/*.py'
       - '.github/dependabot.yml'
+      - '.github/workflows/checks.yml'
       - '.gitignore'
 
 jobs:
@@ -153,8 +154,8 @@ jobs:
                           bad.append(f"{name}: cs3 entries {sorted(zipped)} != [classes.dex, manifest.json]")
                       manifest = json.loads(z.read("manifest.json"))
                       dex = z.read("classes.dex") if "classes.dex" in zipped else b""
-                  if not dex:
-                      bad.append(f"{name}: classes.dex empty")
+                  if not dex.startswith(b"dex\n"):
+                      bad.append(f"{name}: classes.dex bad magic")
                   if manifest.get("name") != e.get("name"):
                       bad.append(f"{name}: manifest name {manifest.get('name')}")
                   if manifest.get("version") != e.get("version"):
@@ -193,8 +194,10 @@ jobs:
                   bad.append(f"repo.json manifestVersion {repo.get('manifestVersion')} != 1")
               if repo.get("pluginLists") != ["https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/plugins.json"]:
                   bad.append(f"repo.json pluginLists wrong: {repo.get('pluginLists')}")
-              if not repo.get("name") or not repo.get("description"):
-                  bad.append("repo.json name/description empty")
+              if not isinstance(repo.get("name"), str) or not repo["name"] or not isinstance(repo.get("description"), str) or not repo["description"]:
+                  bad.append("repo.json name/description empty or not string")
+              if set(repo) - {"name", "description", "manifestVersion", "pluginLists"}:
+                  bad.append(f"repo.json extra fields {sorted(repo)}")
           except Exception as ex:
               bad.append(f"repo.json unreadable: {ex}")
           if bad:
