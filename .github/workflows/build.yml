@@ -54,25 +54,6 @@ jobs:
           # builds is not worth the minute saved.
           cache-disabled: true
 
-      - name: Verify provider sync
-        run: |
-          python3 - <<'PY'
-          import pathlib, sys
-          pairs = [
-              ("MovieBoxHD/src/main/kotlin/com/rennv/movieboxhd/MovieBoxHDProvider.kt",
-               "MovieBox/src/main/kotlin/com/rennv/moviebox/MovieBoxProvider.kt"),
-              ("MovieBoxHD/src/main/kotlin/com/rennv/movieboxhd/MovieBoxHDPlugin.kt",
-               "MovieBox/src/main/kotlin/com/rennv/moviebox/MovieBoxPlugin.kt"),
-          ]
-          for hd, mb in pairs:
-              norm = pathlib.Path("src", hd).read_text().replace(
-                  "package com.rennv.movieboxhd", "package com.rennv.moviebox").replace(
-                  "MovieBoxHD", "MovieBox")
-              if norm != pathlib.Path("src", mb).read_text():
-                  sys.exit(f"{mb} out of sync with {hd}; sync MovieBox from MovieBoxHD")
-          print("OK: MovieBox in sync with MovieBoxHD")
-          PY
-
       - name: Build plugins
         run: |
           cd "$GITHUB_WORKSPACE/src"
@@ -115,8 +96,8 @@ jobs:
           names = [e.get("name") if isinstance(e.get("name"), str) else "" for e in entries]
           # Both plugins must be present exactly once: a module silently
           # dropping out of the build must not publish as success.
-          if sorted(names) != ["MovieBox", "MovieBoxHD"]:
-              bad.append(f"plugin set {sorted(names)} != [MovieBox, MovieBoxHD]")
+          if sorted(names) != ["MovieBox"]:
+              bad.append(f"plugin set {sorted(names)} != [MovieBox]")
           for e in entries:
               name = f"{e.get('name')}.cs3"
               want_url = f"https://raw.githubusercontent.com/tasirin1/cloudstream-moviebox/builds/{name}"
@@ -194,7 +175,7 @@ jobs:
                   if prev["version"] == e["version"] and prev.get("fileHash") != h:
                       bad.append(f"{name}: changed but version still {e.get('version')}; bump version in build.gradle.kts")
           # Exact file set: nothing extra may ride into builds.
-          if sorted(os.listdir(".")) != ["MovieBox.cs3", "MovieBoxHD.cs3", "plugins.json", "repo.json"]:
+          if sorted(os.listdir(".")) != ["MovieBox.cs3", "plugins.json", "repo.json"]:
               bad.append(f"staged file set {sorted(os.listdir('.'))} != expected 4 files")
           # repo.json is what users paste into CloudStream: it must parse
           # and point at this branch's plugins.json.
@@ -258,16 +239,16 @@ jobs:
           python3 - <<'PY'
           import json, sys
           import hashlib, os
-          if sorted(os.listdir("staged")) != ["MovieBox.cs3", "MovieBoxHD.cs3", "plugins.json", "repo.json"]:
+          if sorted(os.listdir("staged")) != ["MovieBox.cs3", "plugins.json", "repo.json"]:
               sys.exit(f"staged file set {sorted(os.listdir('staged'))} != expected 4 files")
           _old_list = json.load(open("builds/plugins.json"))
           _new_list = json.load(open("staged/plugins.json"))
-          if len(_new_list) != 2 or len(_old_list) != 2:
-              sys.exit(f"plugins.json entry count staged={len(_new_list)} builds={len(_old_list)} != 2")
+          if len(_new_list) != 1:
+              sys.exit(f"plugins.json entry count staged={len(_new_list)} != 1")
           old = {e["name"]: e for e in _old_list}
           new = {e["name"]: e for e in _new_list}
-          if sorted(new) != ["MovieBox", "MovieBoxHD"]:
-              sys.exit(f"staged plugin set {sorted(new)} != [MovieBox, MovieBoxHD]")
+          if sorted(new) != ["MovieBox"]:
+              sys.exit(f"staged plugin set {sorted(new)} != [MovieBox]")
           for name, e in new.items():
               h = "sha256-" + hashlib.sha256(open(f"staged/{name}.cs3", "rb").read()).hexdigest()
               if h != e.get("fileHash"):
