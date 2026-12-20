@@ -1,4 +1,4 @@
-version = 200
+version = 201
 
 cloudstream {
     language = "id"
