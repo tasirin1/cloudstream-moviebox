@@ -97,10 +97,8 @@ subprojects {
         val cloudstream by configurations
         cloudstream("com.lagradost:cloudstream3:pre-release")
         implementation("com.github.Blatzar:NiceHttp:8b37c52dde19c8ad3a57e51498c2856d3518be6c") // 0.4.16, pinned by commit
-        // OkHttp types are used directly in the providers; declare the
-        // version NiceHttp 0.4.16 itself brings instead of relying on
-        // its transitive scope. (jsoup/annotation were unused: removed.)
-        implementation("com.squareup.okhttp3:okhttp:5.3.2")
+        // OkHttp comes transitively from NiceHttp (4.x, as upstream);
+        // explicit OkHttp 5.3.2 broke TLS trust on Android 6 STB.
         implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     }
 }
