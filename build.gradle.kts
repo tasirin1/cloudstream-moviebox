@@ -62,11 +62,11 @@ subprojects {
 
         defaultConfig {
             minSdk = 21
-            compileSdk = 35
+            compileSdkVersion(35)
             targetSdk = 35
         }
 
-        lint {
+        lintOptions {
             // minSdk 21 / STB API 23: an API 24+ call must fail CI,
             // not crash on the device. Denylist dex checks stay as belt.
             checkOnly.add("NewApi")
