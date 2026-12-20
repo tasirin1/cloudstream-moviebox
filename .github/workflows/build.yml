@@ -272,10 +272,14 @@ jobs:
                   sys.exit(f"{name}: staged v{version} older than builds v{old[name]['version']}; refusing rollback")
               if version == old.get(name, {}).get("version") and e.get("fileHash") != old[name].get("fileHash"):
                   sys.exit(f"{name}: same version v{version} but different hash; refusing overwrite")
-          if all(e["version"] == old.get(name, {}).get("version") for name, e in new.items()):
-              for f in ("plugins.json", "repo.json"):
-                  if open(f"staged/{f}", "rb").read() != open(f"builds/{f}", "rb").read():
-                      sys.exit(f"same version but {f} differs from builds; refusing stale metadata overwrite")
+          same = [name for name, e in new.items() if e["version"] == old.get(name, {}).get("version")]
+          if same:
+              staged_repo = open("staged/repo.json", "rb").read()
+              if staged_repo != open("builds/repo.json", "rb").read():
+                  sys.exit("repo.json differs from builds without a version bump; refusing stale metadata overwrite")
+              for name in same:
+                  if new[name] != old[name]:
+                      sys.exit(f"{name}: same version but metadata differs from builds; refusing stale overwrite")
           print(f"OK: staged {new} not older than builds {old}")
           PY
           cd "$GITHUB_WORKSPACE/builds"

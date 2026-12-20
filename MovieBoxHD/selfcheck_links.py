@@ -614,13 +614,13 @@ def range_ok(url, headers=None, _depth=0):
             crange = r.headers.get("Content-Range") or ""
             if "/" in crange:
                 try:
-                    return int(crange.rsplit("/", 1)[1]) >= 1_000_000
+                    return int(crange.rsplit("/", 1)[1]) >= 20_000_000
                 except ValueError:
                     pass
             clen = r.headers.get("Content-Length") or ""
-            # Without a reported total >= 1 MB the 64 KiB head cannot
+            # Without a reported total >= 20 MB the 64 KiB head cannot
             # rule out a small bumper: require the evidence.
-            return r.status == 200 and clen.isdigit() and int(clen) >= 1_000_000
+            return r.status == 200 and clen.isdigit() and int(clen) >= 20_000_000
     except Exception:
         return False
 
@@ -666,8 +666,9 @@ def web_play(sid, se, ep):
             _alt = data_of(_alt_root) or None
             if isinstance(_alt, dict) and _dp(_alt):
                 detail = {**detail, "detailUrl": _alt["detailUrl"]}
-        except SystemExit:
-            pass
+        except SystemExit as e:
+            if "deadline" in str(e):
+                raise
     # Same extraction as the provider: strip trailing slash, last segment,
     # drop any query suffix.
     dp = _dp(detail)
@@ -708,7 +709,9 @@ if __name__ == "__main__":
     if True:
         try:
             _alt_root = request(f"/wefeed-mobile-bff/subject-api/get?subjectId={SID}&detail=1")
-        except SystemExit:
+        except SystemExit as e:
+            if "deadline" in str(e):
+                raise
             _alt_root = {}
         _alt = data_of(_alt_root) or None
         if isinstance(_alt, dict):
@@ -781,7 +784,9 @@ if __name__ == "__main__":
                 continue
             try:
                 _dp = data_of(request(f"/wefeed-mobile-bff/subject-api/play-info?subjectId={_dsid}&se=0&ep=0"))
-            except SystemExit:
+            except SystemExit as e:
+                if "deadline" in str(e):
+                    raise
                 continue
             _dst = [st for st in dicts(_dp.get("streams")) + dicts((_dp.get("data") or {}).get("streams") if isinstance(_dp.get("data"), dict) else None) if playable(st.get("url"))][:30]
             if any(range_ok(st["url"], {"Cookie": java_str(st.get("signCookie"))} if java_str(st.get("signCookie")).strip() and java_str(st.get("signCookie")).strip().lower() not in ("null", "undefined") and len(java_str(st.get("signCookie"))) <= 4096 and all(ord(c) == 9 or 32 <= ord(c) <= 126 for c in java_str(st.get("signCookie"))) else None) for st in _dst):
@@ -803,16 +808,18 @@ if __name__ == "__main__":
         check(any(playable(_i.get("resourceLink") or _i.get("url")) for _i in dicts(_res.get("list"))), "resource no playable link (schema changed?)")
     except SystemExit as e:
         raise SystemExit(f"FAIL: resource: {e}")
+    _cap = None
     try:
         _cap = data_of(request(f"/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId={SERIES_SID}&streamId="))
-        check(isinstance(_cap.get("extCaptions"), list)
-              and any(isinstance(c, dict) and playable(c.get("url"))
-                      for c in _cap["extCaptions"]),
-              "captions extCaptions missing/empty")
     except SystemExit as e:
         if "deadline" in str(e):
             raise
         print("WARN: caption endpoint failed; provider merges three endpoints")
+    if _cap is not None:
+        check(isinstance(_cap.get("extCaptions"), list)
+              and any(isinstance(c, dict) and playable(c.get("url"))
+                      for c in _cap["extCaptions"]),
+              "captions extCaptions missing/empty")
     # Provider webPlay is non-fatal, but this schema check must fail
     # loudly when H5 breaks, or the regression ships unnoticed.
     try:

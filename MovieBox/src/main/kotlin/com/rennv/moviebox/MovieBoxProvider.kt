@@ -468,7 +468,7 @@ class MovieBoxProvider : MainAPI() {
     private fun isJunkValue(v: Any?): Boolean = when (v) {
         null, JSONObject.NULL -> true
         is JSONArray -> v.length() == 0 || (v.length() <= 8 && (0 until v.length()).all { isJunkValue(v.opt(it)) })
-        is JSONObject -> v.length() == 0 || (v.length() == 1 && (v.optString("url") == "" && v.has("url") || v.optString("subjectId") == "" && v.has("subjectId")))
+        is JSONObject -> v.length() == 0 || (v.length() == 1 && ((v.opt("url") == "" ) || (v.opt("subjectId") == "")))
         else -> v.toString().let { it.isBlank() || (it.length <= 32 && it.trim().replace(" ", "") in listOf("", "{}", "[]", "0", "0000", "null", "undefined", "{\"url\":\"\"}", "[{}]", "[[{}]]", "[{\"subjectId\":\"\"}]")) }
     }
 
@@ -576,8 +576,8 @@ class MovieBoxProvider : MainAPI() {
         addAll(node.optJSONArray("subjectList"))
         addAll(node.optJSONArray("subjects"))
         addAll(node.optJSONArray("items"))
-        if (out.size < 5000) node.optJSONArray("results")?.objects(5000)?.forEach { r ->
-            if (out.size >= 5000) return@forEach
+        if (out.size < 5000) for (r in node.optJSONArray("results")?.objects(5000).orEmpty()) {
+            if (out.size >= 5000) break
             val _before = fieldTotal; addAll(r.optJSONArray("subjects")); resultsTotal += fieldTotal - _before
         }
         // Dedup across merged fields, filling blanks from later copies.
@@ -599,7 +599,7 @@ class MovieBoxProvider : MainAPI() {
                                     (o.optJSONObject(key)?.optString("url")?.isNotBlank() == true || o.optString(key).startsWith("http"))
                             } == true ||
                             prev.optJSONArray(key)?.let { arr ->
-                                (0 until arr.length()).all { isJunkValue(arr.opt(it)) }
+                                arr.length() <= 8 && (0 until arr.length()).all { isJunkValue(arr.opt(it)) }
                             } == true) &&
                             !isJunkValue(o.opt(key)))) {
                         prev.put(key, o.opt(key))
@@ -800,7 +800,7 @@ class MovieBoxProvider : MainAPI() {
         val isSeries = data.optInt("subjectType", 1) in listOf(2, 7) || data.optString("subjectType").contains("serie", true) || data.optString("subjectType").let { v -> v.equals("tv", true) || v.equals("tvseries", true) || v.equals("tv_series", true) || v.equals("tv series", true) || v.equals("tv-show", true) || v.equals("tv_show", true) || v.equals("tv show", true) }
         val score = data.optString("imdbRatingValue").trim().take(20).let { v -> val n = v.substringBefore("/").substringBefore("%").trim().replace(",", ".").toDoubleOrNull(); if ((v.replace(" ", "").contains("/100") || v.replace(" ", "").let { it.contains("/5") && !it.contains("/50") } || v.contains("%")) && n != null) if (v.replace(" ", "").let { it.contains("/5") && !it.contains("/50") } && !v.replace(" ", "").contains("/100")) n * 2 else n / 10 else n }
             ?.takeIf { it in 0.1..10.0 }?.let { Score.from10(it.toString()) }
-        val actors = data.optJSONArray("staffList")?.objects()
+        val actors = data.optJSONArray("staffList")?.objects(500)
             ?.filter { it.optInt("staffType") == 1 }
             ?.distinctBy { listOf(it.optString("name").trim().take(200), it.optString("character").take(200), it.optString("avatarUrl").takeIf { u -> validHttpUrl(u) } ?: "") }
             ?.mapNotNull { staff ->
@@ -850,7 +850,7 @@ class MovieBoxProvider : MainAPI() {
         val subjectIds = mutableListOf(id)
         val dubNames = mutableMapOf<String, String>()
         val originalSids = mutableSetOf<String>()
-        data.optJSONArray("dubs")?.objects()?.sortedByDescending { it.optBoolean("original") }?.forEach { dub ->
+        data.optJSONArray("dubs")?.objects(64)?.sortedByDescending { it.optBoolean("original") }?.forEach { dub ->
             val dsid = cleanId(dub.optString("subjectId")) ?: return@forEach
             if (dsid !in subjectIds && subjectIds.size < 8) subjectIds += dsid
             if (dsid !in subjectIds) return@forEach
@@ -1398,7 +1398,7 @@ class MovieBoxProvider : MainAPI() {
         // Dub labels first: webPlay/detector links below use them too.
         val resourceSids = linkedSetOf(id)
         val originalResourceSids = mutableSetOf<String>()
-        detail?.optJSONArray("dubs")?.objects()?.sortedByDescending { it.optBoolean("original") }?.forEach { dub ->
+        detail?.optJSONArray("dubs")?.objects(64)?.sortedByDescending { it.optBoolean("original") }?.forEach { dub ->
             val sid = cleanId(dub.optString("subjectId")) ?: return@forEach
             if (sid !in resourceSids && resourceSids.size < 8)
                 resourceSids += sid

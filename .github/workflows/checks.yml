@@ -17,7 +17,7 @@ jobs:
           persist-credentials: false
       - name: Compile check scripts
         run: |
-          python3 -W error -m py_compile $(git ls-files '*.py')
+          git ls-files -z '*.py' | xargs -0 python3 -W error -m py_compile --
       - name: Dependabot YAML parses
         run: |
-          ruby -ryaml -e 'd = YAML.load_file(".github/dependabot.yml"); abort "version" unless d["version"] == 2; u = d["updates"]; abort "updates" unless u.is_a?(Array) && u.map { |x| x["package-ecosystem"] }.sort == %w[github-actions gradle] && u.all? { |x| x["directory"] && x.dig("schedule", "interval") }'
+          ruby -ryaml -e 'd = YAML.load_file(".github/dependabot.yml"); abort "version" unless d["version"] == 2; u = d["updates"]; abort "updates" unless u.is_a?(Array) && u.map { |x| x["package-ecosystem"] }.sort == %w[github-actions gradle] && u.all? { |x| x["directory"] && x.dig("schedule", "interval") }; g = u.find { |x| x["package-ecosystem"] == "gradle" }; abort "ignore" unless g["ignore"].to_s.include?("com.android.tools.build:gradle") && g["ignore"].to_s.include?(">=2.4") && g["ignore"].to_s.include?(">=5.4")'
