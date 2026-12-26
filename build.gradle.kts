@@ -37,7 +37,7 @@ buildscript {
     dependencies {
         classpath("com.android.tools.build:gradle:8.13.2")
         classpath("com.github.recloudstream.gradle:gradle:$csGradlePluginVersion")
-        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.3.0")
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.3.21")
     }
 }
 
@@ -98,11 +98,11 @@ subprojects {
         cloudstream("com.lagradost:cloudstream3:pre-release")
         implementation(kotlin("stdlib"))
         implementation("com.github.Blatzar:NiceHttp:0.4.16")
-        implementation("org.jsoup:jsoup:1.22.1")
-        implementation("androidx.annotation:annotation:1.9.1")
+        implementation("org.jsoup:jsoup:1.24.1")
+        implementation("androidx.annotation:annotation:1.11.0")
         // OkHttp comes transitively from NiceHttp (4.x, as upstream);
         // explicit OkHttp 5.3.2 broke TLS trust on Android 6 STB.
-        implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+        implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     }
 }
 
